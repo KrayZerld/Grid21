@@ -1,0 +1,540 @@
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use encoding_rs::GB18030;
+use rust_xlsxwriter::{Format, Workbook};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::core::error::{GridError, GridResult};
+use crate::core::types::{
+    quote_ident, quote_str, ColumnMeta, ColumnType, ExportConfig, ExportFieldConfig, SheetMeta,
+};
+use crate::core::workspace::WorkspaceManager;
+
+const MAX_EXCEL_COLS: usize = 16_384;
+/// IEEE-754 f64 最大精确整数（2^53 - 1），超过此值的 BIGINT 必须以文本写出，防止 Excel 静默丢低位精度
+const MAX_SAFE_EXCEL_INT: i64 = 9_007_199_254_740_991;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportResult {
+    pub output_files: Vec<String>,
+    pub exported_rows: u64,
+    pub elapsed_ms: f64,
+}
+
+/// 临时文件清理守卫：确保导出中途失败时自动清理未完成的临时文件，绝不覆盖损坏原目标文件
+struct TempFileGuard {
+    path: PathBuf,
+    active: bool,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, active: true }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn commit_to(mut self, dest: &Path) -> GridResult<()> {
+        fs::rename(&self.path, dest)?;
+        self.active = false;
+        Ok(())
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn make_temp_sibling(dest: &Path, ext_hint: &str) -> PathBuf {
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let stem = dest
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export");
+    parent.join(format!(
+        ".{}.{}.tmp.{}",
+        stem,
+        &Uuid::new_v4().simple().to_string()[..8],
+        ext_hint
+    ))
+}
+
+fn resolve_selected_fields<'a>(
+    meta: &'a SheetMeta,
+    fields: &'a [ExportFieldConfig],
+) -> GridResult<Vec<(&'a ColumnMeta, &'a ExportFieldConfig)>> {
+    let mut selected = Vec::new();
+    for f in fields {
+        if !f.included {
+            continue;
+        }
+        let col = meta
+            .columns
+            .iter()
+            .find(|c| c.col_id == f.col_id)
+            .ok_or_else(|| GridError::ColumnNotFound(f.col_id.clone()))?;
+        selected.push((col, f));
+    }
+    if selected.is_empty() {
+        return Err(GridError::InvalidArgument("请至少勾选一列进行导出".into()));
+    }
+    Ok(selected)
+}
+
+fn build_projection_sql(
+    selected: &[(&ColumnMeta, &ExportFieldConfig)],
+    table_alias: &str,
+    as_varchar: bool,
+) -> String {
+    selected
+        .iter()
+        .map(|(col, f)| {
+            let raw_ref = format!("{}.{}", table_alias, quote_ident(&col.col_id));
+            let expr = if let Some(fmt) =
+                f.date_format.as_deref().filter(|s| !s.trim().is_empty())
+            {
+                if matches!(col.data_type, ColumnType::Date | ColumnType::Timestamp) {
+                    format!("strftime({}, {})", raw_ref, quote_str(fmt.trim()))
+                } else {
+                    format!(
+                        "COALESCE(strftime(TRY_CAST({r} AS TIMESTAMP), {fmt}), CAST({r} AS VARCHAR))",
+                        r = raw_ref,
+                        fmt = quote_str(fmt.trim())
+                    )
+                }
+            } else if let Some(dp) = f.decimal_places {
+                let d = dp.clamp(0, 12);
+                if as_varchar {
+                    // 使用 printf 保留尾随小数零（如 21.00 而非 21.0）
+                    let fmt_str = format!("%.{}f", d);
+                    format!(
+                        "COALESCE(printf({fmt}, TRY_CAST({r} AS DOUBLE)), CAST({r} AS VARCHAR))",
+                        fmt = quote_str(&fmt_str),
+                        r = raw_ref
+                    )
+                } else if col.data_type.is_numeric() {
+                    format!("round(CAST({} AS DOUBLE), {})", raw_ref, d)
+                } else {
+                    format!(
+                        "COALESCE(CAST(round(TRY_CAST({r} AS DOUBLE), {d}) AS VARCHAR), CAST({r} AS VARCHAR))",
+                        r = raw_ref,
+                        d = d
+                    )
+                }
+            } else if as_varchar {
+                format!("CAST({} AS VARCHAR)", raw_ref)
+            } else {
+                raw_ref
+            };
+
+            if as_varchar {
+                expr
+            } else {
+                format!("{} AS {}", expr, quote_ident(&f.output_name))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn build_source_query(meta: &SheetMeta, use_active_view: bool, select_list: &str) -> String {
+    let phys = WorkspaceManager::phys_table_name(&meta.sheet_id);
+    if use_active_view && meta.has_active_view {
+        let view = WorkspaceManager::view_table_name(&meta.sheet_id);
+        format!(
+            "SELECT {cols}
+             FROM {view} v
+             JOIN {phys} p ON v.orig_rid = p.__rid
+             ORDER BY v.__vrid ASC",
+            cols = select_list,
+            view = quote_ident(&view),
+            phys = quote_ident(&phys)
+        )
+    } else {
+        format!(
+            "SELECT {cols}
+             FROM {phys} p
+             ORDER BY p.__rid ASC",
+            cols = select_list,
+            phys = quote_ident(&phys)
+        )
+    }
+}
+
+/// 功能 3：按特定格式流式导出（独立克隆连接释放主锁 + 原子临时文件替换 + 零 unwrap + 18位整数防丢精度）
+pub fn run_export<F>(
+    ws: &WorkspaceManager,
+    cfg: &ExportConfig,
+    mut on_progress: F,
+) -> GridResult<ExportResult>
+where
+    F: FnMut(&str, Option<f64>, &str),
+{
+    let t0 = std::time::Instant::now();
+
+    // 1. 短锁内刷盘、取元数据快照并克隆独立连接，立即释放全局主锁
+    let (meta, work_conn) = {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+        WorkspaceManager::flush_sheet_inner(&mut inner, &cfg.sheet_id)?;
+        let meta = inner
+            .sheets
+            .iter()
+            .find(|s| s.sheet_id == cfg.sheet_id)
+            .cloned()
+            .ok_or_else(|| GridError::SheetNotFound(cfg.sheet_id.clone()))?;
+        let conn = inner.conn.try_clone()?;
+        (meta, conn)
+    };
+
+    let selected_fields = resolve_selected_fields(&meta, &cfg.fields)?;
+    let total_expected = if cfg.use_active_view && meta.has_active_view {
+        meta.visible_rows
+    } else {
+        meta.total_rows
+    };
+
+    let format_lower = cfg.format.to_ascii_lowercase();
+    match format_lower.as_str() {
+        "parquet" => {
+            on_progress("export", Some(30.0), "正在使用 DuckDB 多线程写出 Parquet...");
+            let select_list = build_projection_sql(&selected_fields, "p", false);
+            let query = build_source_query(&meta, cfg.use_active_view, &select_list);
+            let comp = match cfg.parquet_compression.to_ascii_lowercase().as_str() {
+                "zstd" => "ZSTD",
+                "uncompressed" => "UNCOMPRESSED",
+                _ => "SNAPPY",
+            };
+
+            let dest_path = PathBuf::from(&cfg.target_path);
+            let tmp_guard = TempFileGuard::new(make_temp_sibling(&dest_path, "parquet"));
+            let tmp_norm = tmp_guard.path().to_string_lossy().replace('\\', "/");
+
+            work_conn.execute_batch(&format!(
+                "COPY ({q}) TO {p} (FORMAT PARQUET, COMPRESSION {c});",
+                q = query,
+                p = quote_str(&tmp_norm),
+                c = comp
+            ))?;
+            tmp_guard.commit_to(&dest_path)?;
+
+            on_progress("done", Some(100.0), "Parquet 导出完成");
+            Ok(ExportResult {
+                output_files: vec![cfg.target_path.clone()],
+                exported_rows: total_expected,
+                elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            })
+        }
+        "csv" | "tsv" => {
+            on_progress("export", Some(10.0), "正在流式导出 CSV/TSV...");
+            let varchar_selects = build_projection_sql(&selected_fields, "p", true);
+            let query = build_source_query(&meta, cfg.use_active_view, &varchar_selects);
+
+            let dest_path = PathBuf::from(&cfg.target_path);
+            let tmp_guard = TempFileGuard::new(make_temp_sibling(&dest_path, "csv"));
+            let mut writer = BufWriter::with_capacity(1024 * 1024, File::create(tmp_guard.path())?);
+
+            let enc_lower = cfg.encoding.to_ascii_lowercase();
+            let use_gbk = matches!(enc_lower.as_str(), "gbk" | "gb18030" | "gb2312");
+            let write_bom = matches!(enc_lower.as_str(), "utf8-bom" | "utf-8-bom");
+            if write_bom {
+                writer.write_all(&[0xEF, 0xBB, 0xBF])?;
+            }
+
+            let delim = if !cfg.delimiter.is_empty() {
+                cfg.delimiter.as_str()
+            } else if format_lower == "tsv" {
+                "\t"
+            } else {
+                ","
+            };
+
+            let mut line_buf = String::with_capacity(selected_fields.len() * 24 + 8);
+            let write_record = |w: &mut BufWriter<File>,
+                                buf: &mut String,
+                                fields: &[String]|
+             -> GridResult<()> {
+                buf.clear();
+                for (i, val) in fields.iter().enumerate() {
+                    let val = val.as_str();
+                    if i > 0 {
+                        buf.push_str(delim);
+                    }
+                    let must_quote = cfg.quote_all
+                        || val.contains(delim)
+                        || val.contains('"')
+                        || val.contains('\n')
+                        || val.contains('\r');
+                    if must_quote {
+                        buf.push('"');
+                        if val.contains('"') {
+                            for part in val.split('"') {
+                                buf.push_str(part);
+                                buf.push_str("\"\"");
+                            }
+                            buf.truncate(buf.len() - 2);
+                        } else {
+                            buf.push_str(val);
+                        }
+                        buf.push('"');
+                    } else {
+                        buf.push_str(val);
+                    }
+                }
+                buf.push_str("\r\n");
+                if use_gbk {
+                    let (encoded, _, _had_errors) = GB18030.encode(buf);
+                    w.write_all(&encoded)?;
+                } else {
+                    w.write_all(buf.as_bytes())?;
+                }
+                Ok(())
+            };
+
+            let headers: Vec<String> = selected_fields
+                .iter()
+                .map(|(_, f)| f.output_name.clone())
+                .collect();
+            write_record(&mut writer, &mut line_buf, &headers)?;
+
+            let mut stmt = work_conn.prepare(&query)?;
+            let mut rows = stmt.query([])?;
+            let col_count = selected_fields.len();
+            let mut exported_rows = 0u64;
+            let mut row_buf: Vec<String> = vec![String::new(); col_count];
+
+            while let Some(r) = rows.next()? {
+                for (i, slot) in row_buf.iter_mut().enumerate().take(col_count) {
+                    let v: Option<String> = r.get(i)?;
+                    match v {
+                        Some(s) => *slot = s,
+                        None => {
+                            slot.clear();
+                            slot.push_str(&cfg.null_repr);
+                        }
+                    }
+                }
+                write_record(&mut writer, &mut line_buf, &row_buf)?;
+                exported_rows += 1;
+
+                if exported_rows.is_multiple_of(100_000) && total_expected > 0 {
+                    let pct = (exported_rows as f64 / total_expected as f64) * 90.0 + 10.0;
+                    on_progress(
+                        "export_csv",
+                        Some(pct.min(99.0)),
+                        &format!("已写出 {} / {} 行...", exported_rows, total_expected),
+                    );
+                }
+            }
+            writer.flush()?;
+            drop(writer);
+            tmp_guard.commit_to(&dest_path)?;
+
+            on_progress("done", Some(100.0), "CSV/TSV 导出完成");
+
+            Ok(ExportResult {
+                output_files: vec![cfg.target_path.clone()],
+                exported_rows,
+                elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            })
+        }
+        "xlsx" => {
+            if selected_fields.len() > MAX_EXCEL_COLS {
+                return Err(GridError::InvalidArgument(format!(
+                    "Excel (.xlsx) 最多支持 {} 列，当前勾选了 {} 列，请减少导出列或改用 CSV/Parquet",
+                    MAX_EXCEL_COLS,
+                    selected_fields.len()
+                )));
+            }
+
+            on_progress("export", Some(5.0), "正在以恒定内存模式流式导出 Excel...");
+            let chunk_limit = cfg.xlsx_chunk_rows.clamp(10_000, 1_048_500);
+            let split_files = cfg.xlsx_split_mode.eq_ignore_ascii_case("files");
+
+            let varchar_selects = build_projection_sql(&selected_fields, "p", true);
+            let query = build_source_query(&meta, cfg.use_active_view, &varchar_selects);
+            let mut stmt = work_conn.prepare(&query)?;
+            let mut rows = stmt.query([])?;
+
+            let text_format = Format::new().set_num_format("@");
+            let header_format = Format::new().set_bold();
+
+            let mut output_files: Vec<PathBuf> = Vec::new();
+            let mut exported_rows = 0u64;
+
+            let make_part_path = |base: &str, idx: usize, multi: bool| -> PathBuf {
+                if !multi {
+                    return PathBuf::from(base);
+                }
+                let p = Path::new(base);
+                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("export");
+                let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("xlsx");
+                let parent = p.parent().unwrap_or_else(|| Path::new("."));
+                parent.join(format!("{}_part{}.{}", stem, idx, ext))
+            };
+
+            let save_workbook_atomic = |wb: &mut Workbook, dest: &Path| -> GridResult<()> {
+                let tmp = TempFileGuard::new(make_temp_sibling(dest, "xlsx"));
+                wb.save(tmp.path())
+                    .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                tmp.commit_to(dest)
+            };
+
+            let loop_res: GridResult<()> = (|| {
+                let mut part_idx = 1usize;
+                let mut split_happened = false;
+
+                let mut workbook = Workbook::new();
+                let mut worksheet = workbook.add_worksheet_with_constant_memory();
+                worksheet
+                    .set_name(format!("Sheet{}", part_idx))
+                    .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                for (c_idx, (_, f)) in selected_fields.iter().enumerate() {
+                    let col_u16 = u16::try_from(c_idx)
+                        .map_err(|_| GridError::InvalidArgument("列索引超出 Excel 范围".into()))?;
+                    worksheet
+                        .write_string_with_format(0, col_u16, &f.output_name, &header_format)
+                        .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                }
+                let mut row_in_sheet: u32 = 1;
+
+                while let Some(r) = rows.next()? {
+                    if (row_in_sheet as u64) > chunk_limit {
+                        if split_files {
+                            split_happened = true;
+                            let part_path = make_part_path(&cfg.target_path, part_idx, true);
+                            save_workbook_atomic(&mut workbook, &part_path)?;
+                            output_files.push(part_path);
+
+                            part_idx += 1;
+                            workbook = Workbook::new();
+                            worksheet = workbook.add_worksheet_with_constant_memory();
+                            worksheet
+                                .set_name("Sheet1")
+                                .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                        } else {
+                            part_idx += 1;
+                            worksheet = workbook.add_worksheet_with_constant_memory();
+                            worksheet
+                                .set_name(format!("Sheet{}", part_idx))
+                                .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                        }
+
+                        for (c_idx, (_, f)) in selected_fields.iter().enumerate() {
+                            let col_u16 = u16::try_from(c_idx).map_err(|_| {
+                                GridError::InvalidArgument("列索引超出 Excel 范围".into())
+                            })?;
+                            worksheet
+                                .write_string_with_format(0, col_u16, &f.output_name, &header_format)
+                                .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                        }
+                        row_in_sheet = 1;
+                    }
+
+                    for (c_idx, (col_meta, field_cfg)) in selected_fields.iter().enumerate() {
+                        let col_u16 = c_idx as u16;
+                        let val: Option<String> = r.get(c_idx)?;
+                        let Some(text) = val else {
+                            if !cfg.null_repr.is_empty() {
+                                worksheet
+                                    .write_string(row_in_sheet, col_u16, &cfg.null_repr)
+                                    .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                            }
+                            continue;
+                        };
+
+                        // 强制文本，或超长 BigInt (> 2^53 - 1) 强制以文本写出，防止 Excel/f64 静默截断低位精度
+                        let must_write_text = field_cfg.force_text
+                            || (col_meta.data_type == ColumnType::BigInt
+                                && text
+                                    .parse::<i64>()
+                                    .map(|v| v.abs() > MAX_SAFE_EXCEL_INT)
+                                    .unwrap_or(true));
+
+                        if must_write_text {
+                            worksheet
+                                .write_string_with_format(
+                                    row_in_sheet,
+                                    col_u16,
+                                    &text,
+                                    &text_format,
+                                )
+                                .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                        } else if col_meta.data_type.is_numeric() {
+                            if let Ok(num) = text.parse::<f64>() {
+                                if num.is_finite() {
+                                    worksheet
+                                        .write_number(row_in_sheet, col_u16, num)
+                                        .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                                } else {
+                                    worksheet
+                                        .write_string(row_in_sheet, col_u16, &text)
+                                        .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                                }
+                            } else {
+                                worksheet
+                                    .write_string(row_in_sheet, col_u16, &text)
+                                    .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                            }
+                        } else {
+                            worksheet
+                                .write_string(row_in_sheet, col_u16, &text)
+                                .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
+                        }
+                    }
+
+                    row_in_sheet += 1;
+                    exported_rows += 1;
+
+                    if exported_rows.is_multiple_of(50_000) && total_expected > 0 {
+                        let pct = (exported_rows as f64 / total_expected as f64) * 90.0 + 5.0;
+                        on_progress(
+                            "export_xlsx",
+                            Some(pct.min(98.0)),
+                            &format!("Excel 已流式写出 {} / {} 行...", exported_rows, total_expected),
+                        );
+                    }
+                }
+
+                let final_path = make_part_path(&cfg.target_path, part_idx, split_happened);
+                save_workbook_atomic(&mut workbook, &final_path)?;
+                output_files.push(final_path);
+                Ok(())
+            })();
+
+            if let Err(err) = loop_res {
+                // 若分片中途失败，清理已落盘的部分分片避免磁盘残留残缺文件
+                for f in &output_files {
+                    let _ = fs::remove_file(f);
+                }
+                return Err(err);
+            }
+
+            on_progress("done", Some(100.0), "Excel 导出完成");
+            Ok(ExportResult {
+                output_files: output_files
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect(),
+                exported_rows,
+                elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+            })
+        }
+        other => Err(GridError::InvalidArgument(format!(
+            "不支持的导出格式: {}",
+            other
+        ))),
+    }
+}

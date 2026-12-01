@@ -1,0 +1,173 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: light;
+  accent-color: #146c43;
+  /* Material Design 3 Light Tonal Palette (Modern Emerald-Teal Data Studio Seed) */
+  --md-primary: #146c43;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #c4f1d7;
+  --md-on-primary-container: #002112;
+  --md-secondary: #4d6357;
+  --md-secondary-container: #d0e8d9;
+  --md-on-secondary-container: #0a2016;
+  --md-tertiary: #2e6378;
+  --md-tertiary-container: #c3e8f8;
+  --md-error: #ba1a1a;
+  --md-error-container: #ffdad6;
+  --md-on-error-container: #410002;
+
+  --md-surface: #fafcfa;
+  --md-surface-dim: #d8ddd9;
+  --md-surface-container-lowest: #f4f7f5;
+  --md-surface-container-low: #f1f5f2;
+  --md-surface-container: #ebf0ec;
+  --md-surface-container-high: #e4eae6;
+  --md-surface-container-highest: #dce4de;
+  --md-on-surface: #181d1a;
+  --md-on-surface-variant: #414944;
+  --md-outline: #717973;
+  --md-outline-variant: #c1c9c3;
+
+  /* Canvas Grid Tokens Light */
+  --grid-bg: #ffffff;
+  --grid-zebra: #f9fcfa;
+  --grid-header-bg: #eef3f0;
+  --grid-header-hover: #e1ebe5;
+  --grid-header-active-bg: #d2f3e0;
+  --grid-line: #e2e8e4;
+  --grid-header-line: #cfd9d3;
+  --grid-text: #181d1a;
+  --grid-muted: #646f68;
+  --grid-null-text: #9ca8a1;
+  --grid-selection-fill: rgba(20, 108, 67, 0.11);
+  --grid-selection-border: #198754;
+  --grid-delta-dot: #d97706;
+  --grid-row-hover: rgba(20, 108, 67, 0.045);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  accent-color: #6fdca4;
+  /* Material Design 3 Dark Tonal Palette (Modern Emerald-Teal) */
+  --md-primary: #6fdca4;
+  --md-on-primary: #00381e;
+  --md-primary-container: #0f4f31;
+  --md-on-primary-container: #c4f1d7;
+  --md-secondary: #b4ccbd;
+  --md-secondary-container: #364b40;
+  --md-on-secondary-container: #d0e8d9;
+  --md-tertiary: #96cce4;
+  --md-tertiary-container: #154b60;
+  --md-error: #ffb4ab;
+  --md-error-container: #93000a;
+  --md-on-error-container: #ffdad6;
+
+  --md-surface: #111513;
+  --md-surface-dim: #111513;
+  --md-surface-container-lowest: #0d100e;
+  --md-surface-container-low: #171c19;
+  --md-surface-container: #1b211d;
+  --md-surface-container-high: #242b27;
+  --md-surface-container-highest: #2e3631;
+  --md-on-surface: #e1e6e2;
+  --md-on-surface-variant: #c0c9c2;
+  --md-outline: #8a938d;
+  --md-outline-variant: #404943;
+
+  /* Canvas Grid Tokens Dark */
+  --grid-bg: #141816;
+  --grid-zebra: #171c19;
+  --grid-header-bg: #1b211e;
+  --grid-header-hover: #242c28;
+  --grid-header-active-bg: #15442d;
+  --grid-line: #252c28;
+  --grid-header-line: #323b36;
+  --grid-text: #e3e8e4;
+  --grid-muted: #93a098;
+  --grid-null-text: #56635b;
+  --grid-selection-fill: rgba(111, 220, 164, 0.14);
+  --grid-selection-border: #5cd196;
+  --grid-delta-dot: #f4b844;
+  --grid-row-hover: rgba(111, 220, 164, 0.055);
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--md-surface);
+  color: var(--md-on-surface);
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  font-size: 14px;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--md-primary);
+  cursor: pointer;
+}
+
+/* 统一桌面级精致表单聚焦态 */
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  outline: none;
+}
+
+.g21-field {
+  background-color: var(--md-surface-container-lowest);
+  border: 1px solid var(--grid-line);
+  color: var(--md-on-surface);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.g21-field:hover {
+  border-color: var(--md-outline-variant);
+}
+
+.g21-field:focus {
+  border-color: var(--md-primary);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--md-outline-variant);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--md-outline);
+}
