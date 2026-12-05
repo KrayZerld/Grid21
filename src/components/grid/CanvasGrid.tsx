@@ -14,28 +14,30 @@ interface CanvasGridProps {
 }
 
 export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
-  const {
-    selection,
-    setSelection,
-    lastFormulaHint,
-    setLastFormulaHint,
-    rowHeight,
-    upsertSheet,
-    updateColumnWidthLocal,
-    pushToast,
-    setHeavyOpPrompt,
-    resolvedTheme,
-    showNullBadge,
-  } = useWorkspaceStore();
+  const selection = useWorkspaceStore((s) => s.selection);
+  const setSelection = useWorkspaceStore((s) => s.setSelection);
+  const lastFormulaHint = useWorkspaceStore((s) => s.lastFormulaHint);
+  const setLastFormulaHint = useWorkspaceStore((s) => s.setLastFormulaHint);
+  const rowHeight = useWorkspaceStore((s) => s.rowHeight);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const updateColumnWidthLocal = useWorkspaceStore((s) => s.updateColumnWidthLocal);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
+  const setHeavyOpPrompt = useWorkspaceStore((s) => s.setHeavyOpPrompt);
+  const resolvedTheme = useWorkspaceStore((s) => s.resolvedTheme);
+  const showNullBadge = useWorkspaceStore((s) => s.showNullBadge);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const committingRef = useRef(false);
 
   const {
     size,
     topRow,
+    topRowRef,
     setTopRow,
     scrollLeft,
+    scrollLeftRef,
     setScrollLeft,
     viewport,
     rowHeaderWidth,
@@ -69,13 +71,49 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
   const [draggingColIdx, setDraggingColIdx] = useState<number | null>(null);
   const [dropColIdx, setDropColIdx] = useState<number | null>(null);
 
-  // 切换 Sheet 或尺寸缩小时校正偏移并关闭浮层
+  // 统一挂载 window 拖拽监听，确保组件卸载或新拖拽启动时必清理，杜绝僵尸监听泄漏
+  const bindWindowDrag = useCallback(
+    (onMove: (ev: MouseEvent) => void, onUp: (ev: MouseEvent) => void) => {
+      dragCleanupRef.current?.();
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", handleUp);
+        if (dragCleanupRef.current === cleanup) {
+          dragCleanupRef.current = null;
+        }
+      };
+      const handleUp = (ev: MouseEvent) => {
+        cleanup();
+        onUp(ev);
+      };
+      dragCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", handleUp);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  // 尺寸或数据边界缩小时校正偏移（不再误关编辑框与列菜单）
   useEffect(() => {
     setTopRow((prev) => Math.min(prev, maxTopRow));
     setScrollLeft((prev) => Math.min(prev, maxScrollLeft));
+  }, [maxTopRow, maxScrollLeft, setTopRow, setScrollLeft]);
+
+  // 仅在切换 Sheet 时关闭浮层并清理进行中的拖拽
+  useEffect(() => {
+    dragCleanupRef.current?.();
     setEditing(null);
     setHeaderMenu(null);
-  }, [sheet.sheetId, maxTopRow, maxScrollLeft, setTopRow, setScrollLeft]);
+    setFillDragTargetRow(null);
+    setDraggingColIdx(null);
+    setDropColIdx(null);
+  }, [sheet.sheetId]);
 
   // 同步分层 Canvas 绘制
   useLayoutEffect(() => {
@@ -98,6 +136,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
       fillDragTargetRow,
       draggingColIdx,
       dropColIdx,
+      resolvedTheme,
       showNullBadge,
       hoverRow,
       hoverHeaderCol,
@@ -115,7 +154,6 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     dataViewportWidth,
     visibleRowCapacity,
     selection,
-    viewport,
     getCellDisplay,
     fillDragTargetRow,
     draggingColIdx,
@@ -309,12 +347,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
           const onMove = (ev: MouseEvent) => {
             updateColumnWidthLocal(sheet.sheetId, colId, startW + (ev.clientX - startX));
           };
-          const onUp = () => {
-            window.removeEventListener("mousemove", onMove);
-            window.removeEventListener("mouseup", onUp);
-          };
-          window.addEventListener("mousemove", onMove);
-          window.addEventListener("mouseup", onUp);
+          bindWindowDrag(onMove, () => {});
           return;
         }
       }
@@ -339,19 +372,20 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
           if (rect) {
             const targetCol = findColAtX(
               colOffsets,
-              ev.clientX - rect.left - rowHeaderWidth + scrollLeft
+              ev.clientX - rect.left - rowHeaderWidth + scrollLeftRef.current
             );
             setDropColIdx(targetCol >= 0 ? targetCol : null);
           }
         }
       };
       const onUp = async (ev: MouseEvent) => {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
         if (dragged) {
           const rect = canvasRef.current?.getBoundingClientRect();
           const targetCol = rect
-            ? findColAtX(colOffsets, ev.clientX - rect.left - rowHeaderWidth + scrollLeft)
+            ? findColAtX(
+                colOffsets,
+                ev.clientX - rect.left - rowHeaderWidth + scrollLeftRef.current
+              )
             : -1;
           setDraggingColIdx(null);
           setDropColIdx(null);
@@ -374,12 +408,11 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
           });
         }
       };
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
+      bindWindowDrag(onMove, (ev) => void onUp(ev));
       return;
     }
 
-    // 2. 填充柄拖拽
+    // 2. 填充柄拖拽（始终读取 topRowRef.current，彻底修复跨屏滚屏拖拽的陈旧闭包 Bug）
     if (isOnFillHandle(x, y)) {
       e.preventDefault();
       const selR0 = Math.min(selection.anchorRow, selection.focusRow);
@@ -391,26 +424,30 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
         const rect = canvasRef.current?.getBoundingClientRect();
         if (!rect) return;
         const relY = ev.clientY - rect.top;
+        let currentTop = topRowRef.current;
         if (relY > size.height - 20) {
-          setTopRow((prev) => Math.min(maxTopRow, prev + 8));
+          currentTop = Math.min(maxTopRow, currentTop + 8);
+          topRowRef.current = currentTop;
+          setTopRow(currentTop);
+        } else if (relY < HEADER_HEIGHT + 12 && currentTop > 0) {
+          currentTop = Math.max(0, currentTop - 8);
+          topRowRef.current = currentTop;
+          setTopRow(currentTop);
         }
         const row = Math.min(
           Math.max(0, sheet.visibleRows - 1),
-          Math.max(selR1, topRow + Math.floor((relY - HEADER_HEIGHT) / rowHeight))
+          Math.max(selR1, currentTop + Math.floor((relY - HEADER_HEIGHT) / rowHeight))
         );
         lastTarget = row;
         setFillDragTargetRow(row);
       };
       const onUp = (ev: MouseEvent) => {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
         setFillDragTargetRow(null);
         if (lastTarget > selR1) {
           executeAutofill(colIdx, selR0, selR1, lastTarget, ev.ctrlKey);
         }
       };
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
+      bindWindowDrag(onMove, onUp);
       return;
     }
 
@@ -450,19 +487,20 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
         if (!rect) return;
         const r = Math.min(
           sheet.visibleRows - 1,
-          Math.max(0, topRow + Math.floor((ev.clientY - rect.top - HEADER_HEIGHT) / rowHeight))
+          Math.max(
+            0,
+            topRowRef.current + Math.floor((ev.clientY - rect.top - HEADER_HEIGHT) / rowHeight)
+          )
         );
-        const c = findColAtX(colOffsets, ev.clientX - rect.left - rowHeaderWidth + scrollLeft);
+        const c = findColAtX(
+          colOffsets,
+          ev.clientX - rect.left - rowHeaderWidth + scrollLeftRef.current
+        );
         if (c >= 0) {
           setSelection({ anchorRow: row, anchorCol: col, focusRow: r, focusCol: c });
         }
       };
-      const onUp = () => {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-      };
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
+      bindWindowDrag(onMove, () => {});
     }
   };
 
@@ -518,18 +556,24 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
   };
 
   const commitEdit = async (moveDir: "down" | "right" | "none") => {
-    if (!editing) return;
+    if (!editing || committingRef.current) return;
+    committingRef.current = true;
     const { row, col, value } = editing;
     setEditing(null);
 
     const colMeta = sheet.columns[col];
-    if (!colMeta) return;
+    if (!colMeta) {
+      committingRef.current = false;
+      return;
+    }
 
+    let ok = false;
     try {
       const res = await api.editCells(sheet.sheetId, [
         { viewRow: row, colId: colMeta.colId, value: value === "" ? null : value },
       ]);
       upsertSheet(res.sheet);
+      ok = true;
       if (res.formulaHint) {
         setLastFormulaHint({
           sheetId: sheet.sheetId,
@@ -543,12 +587,16 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
       }
     } catch (e) {
       pushToast("error", formatError(e).message);
+    } finally {
+      committingRef.current = false;
     }
 
-    if (moveDir === "down" && row + 1 < sheet.visibleRows) {
-      setSelection({ anchorRow: row + 1, anchorCol: col, focusRow: row + 1, focusCol: col });
-    } else if (moveDir === "right" && col + 1 < sheet.columns.length) {
-      setSelection({ anchorRow: row, anchorCol: col + 1, focusRow: row, focusCol: col + 1 });
+    if (ok) {
+      if (moveDir === "down" && row + 1 < sheet.visibleRows) {
+        setSelection({ anchorRow: row + 1, anchorCol: col, focusRow: row + 1, focusCol: col });
+      } else if (moveDir === "right" && col + 1 < sheet.columns.length) {
+        setSelection({ anchorRow: row, anchorCol: col + 1, focusRow: row, focusCol: col + 1 });
+      }
     }
   };
 
@@ -602,12 +650,42 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
       setEditing({ row: focusRow, col: focusCol, value: value ?? "" });
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      const colMeta = sheet.columns[focusCol];
-      if (colMeta && sheet.visibleRows > 0) {
-        api
-          .editCells(sheet.sheetId, [{ viewRow: focusRow, colId: colMeta.colId, value: null }])
-          .then((res) => upsertSheet(res.sheet))
-          .catch((err) => pushToast("error", formatError(err).message));
+      if (sheet.visibleRows === 0 || sheet.columns.length === 0) return;
+      const selR0 = Math.min(selection.anchorRow, selection.focusRow);
+      const selR1 = Math.max(selection.anchorRow, selection.focusRow);
+      const selC0 = Math.min(selection.anchorCol, selection.focusCol);
+      const selC1 = Math.max(selection.anchorCol, selection.focusCol);
+      if (selC0 !== selC1) {
+        pushToast("warning", "仅支持单列选区批量清空");
+        return;
+      }
+      const colMeta = sheet.columns[selC0];
+      if (!colMeta) return;
+
+      const rowSpan = selR1 - selR0 + 1;
+      const runClear = async () => {
+        try {
+          const res = await api.clearColumnRange(sheet.sheetId, colMeta.colId, selR0, selR1);
+          upsertSheet(res.sheet);
+          if (rowSpan > 1) {
+            pushToast(
+              "success",
+              `已清空列「${colMeta.name}」的 ${res.clearedRows.toLocaleString()} 个单元格`
+            );
+          }
+        } catch (err) {
+          pushToast("error", formatError(err).message);
+        }
+      };
+
+      if (rowSpan > 5000) {
+        setHeavyOpPrompt({
+          title: `清空列「${colMeta.name}」的 ${rowSpan.toLocaleString()} 行`,
+          description: `即将批量清空当前选中范围内的 ${rowSpan.toLocaleString()} 个单元格，执行后不可撤销，是否继续？`,
+          onConfirm: runClear,
+        });
+      } else {
+        void runClear();
       }
     } else if (
       !e.ctrlKey &&
@@ -621,16 +699,29 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     }
   };
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      const dx = Math.abs(e.deltaX) > 0 ? e.deltaX : e.deltaY;
-      setScrollLeft((prev) => Math.max(0, Math.min(maxScrollLeft, prev + dx)));
-    } else {
-      const step = Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 30) * 3);
-      setTopRow((prev) => Math.max(0, Math.min(maxTopRow, prev + step)));
-    }
-  };
+  // 使用原生 non-passive wheel 监听，避免 React 被动事件导致 preventDefault 失效及 WebView2 滚动屏闪
+  const scrollBoundsRef = useRef({ maxTopRow, maxScrollLeft });
+  scrollBoundsRef.current = { maxTopRow, maxScrollLeft };
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const { maxTopRow: curMaxTop, maxScrollLeft: curMaxLeft } = scrollBoundsRef.current;
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        const dx = Math.abs(e.deltaX) > 0 ? e.deltaX : e.deltaY;
+        setScrollLeft((prev) => Math.max(0, Math.min(curMaxLeft, prev + dx)));
+      } else {
+        const step = Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 30) * 3);
+        setTopRow((prev) => Math.max(0, Math.min(curMaxTop, prev + step)));
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, [setScrollLeft, setTopRow]);
 
   const editorCoords = editing
     ? {
@@ -651,7 +742,6 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
           ref={containerRef}
           className="relative flex-1 min-w-0 min-h-0 overflow-hidden"
           style={{ backgroundColor: "var(--grid-bg)" }}
-          onWheel={handleWheel}
         >
           <canvas
             ref={canvasRef}

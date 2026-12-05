@@ -5,9 +5,12 @@ import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError, type DedupPreviewResult } from "../../types/grid";
 
 export const DedupModal: React.FC = () => {
-  const { sheets, activeSheetId, setActiveModal, upsertSheet, pushToast } =
-    useWorkspaceStore();
-  const sheet = sheets.find((s) => s.sheetId === activeSheetId);
+  const sheet = useWorkspaceStore((s) =>
+    s.sheets.find((item) => item.sheetId === s.activeSheetId)
+  );
+  const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
 
   const [selectedCols, setSelectedCols] = useState<string[]>(() =>
     sheet?.columns[0] ? [sheet.columns[0].colId] : []
@@ -158,12 +161,9 @@ export const DedupModal: React.FC = () => {
                 return (
                   <label
                     key={c.colId}
-                    className="flex items-center gap-2 px-2 py-1 rounded-lg cursor-pointer truncate transition-colors hover:bg-[var(--md-surface-container-high)]"
-                    style={
-                      checked
-                        ? { backgroundColor: "var(--md-primary-container)/25" }
-                        : undefined
-                    }
+                    className={`flex items-center gap-2 px-2 py-1 rounded-lg cursor-pointer truncate transition-colors hover:bg-[var(--md-surface-container-high)] ${
+                      checked ? "bg-[var(--md-primary-container)]/35" : ""
+                    }`}
                   >
                     <input
                       type="checkbox"

@@ -69,14 +69,68 @@ export interface GridRenderParams {
   dataViewportWidth: number;
   visibleRowCapacity: number;
   selection: GridSelection;
-  getCellDisplay: (row: number, col: number) => { value: string | null; isDelta: boolean };
+  getCellDisplay: (
+    row: number,
+    col: number
+  ) => { value: string | null; isDelta: boolean; loaded: boolean };
   fillDragTargetRow: number | null;
   draggingColIdx: number | null;
   dropColIdx: number | null;
+  resolvedTheme: string;
   showNullBadge: boolean;
   hoverRow: number | null;
   hoverHeaderCol: number | null;
   hoverAddCol: boolean;
+}
+
+interface GridPalette {
+  cCanvasVoid: string;
+  cBg: string;
+  cZebra: string;
+  cHeaderBg: string;
+  cHeaderHover: string;
+  cHeaderActive: string;
+  cLine: string;
+  cHeaderLine: string;
+  cText: string;
+  cMuted: string;
+  cNull: string;
+  cSelFill: string;
+  cSelBorder: string;
+  cDelta: string;
+  cHoverRow: string;
+  cPrimary: string;
+}
+
+let cachedThemeKey: string | null = null;
+let cachedPalette: GridPalette | null = null;
+
+function getGridPalette(themeKey: string): GridPalette {
+  if (cachedThemeKey === themeKey && cachedPalette) {
+    return cachedPalette;
+  }
+  const cs = getComputedStyle(document.documentElement);
+  const palette: GridPalette = {
+    cCanvasVoid: cs.getPropertyValue("--md-surface-container-lowest").trim() || "#f7f8fc",
+    cBg: cs.getPropertyValue("--grid-bg").trim() || "#ffffff",
+    cZebra: cs.getPropertyValue("--grid-zebra").trim() || "#fafbfe",
+    cHeaderBg: cs.getPropertyValue("--grid-header-bg").trim() || "#f1f3f9",
+    cHeaderHover: cs.getPropertyValue("--grid-header-hover").trim() || "#e6ebf7",
+    cHeaderActive: cs.getPropertyValue("--grid-header-active-bg").trim() || "#dae2ff",
+    cLine: cs.getPropertyValue("--grid-line").trim() || "#e4e7f0",
+    cHeaderLine: cs.getPropertyValue("--grid-header-line").trim() || "#d4d9e6",
+    cText: cs.getPropertyValue("--grid-text").trim() || "#1a1b21",
+    cMuted: cs.getPropertyValue("--grid-muted").trim() || "#6c7080",
+    cNull: cs.getPropertyValue("--grid-null-text").trim() || "#a5abc0",
+    cSelFill: cs.getPropertyValue("--grid-selection-fill").trim() || "rgba(20,108,67,0.11)",
+    cSelBorder: cs.getPropertyValue("--grid-selection-border").trim() || "#198754",
+    cDelta: cs.getPropertyValue("--grid-delta-dot").trim() || "#d97706",
+    cHoverRow: cs.getPropertyValue("--grid-row-hover").trim() || "rgba(20,108,67,0.045)",
+    cPrimary: cs.getPropertyValue("--md-primary").trim() || "#146c43",
+  };
+  cachedThemeKey = themeKey;
+  cachedPalette = palette;
+  return palette;
 }
 
 /** 核心 Canvas 2D 高 DPI 分层绘制 */
@@ -98,6 +152,7 @@ export function renderCanvasGrid(params: GridRenderParams): void {
     fillDragTargetRow,
     draggingColIdx,
     dropColIdx,
+    resolvedTheme,
     showNullBadge,
     hoverRow,
     hoverHeaderCol,
@@ -116,23 +171,24 @@ export function renderCanvasGrid(params: GridRenderParams): void {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const cs = getComputedStyle(document.documentElement);
-  const cCanvasVoid = cs.getPropertyValue("--md-surface-container-lowest").trim() || "#f7f8fc";
-  const cBg = cs.getPropertyValue("--grid-bg").trim() || "#ffffff";
-  const cZebra = cs.getPropertyValue("--grid-zebra").trim() || "#fafbfe";
-  const cHeaderBg = cs.getPropertyValue("--grid-header-bg").trim() || "#f1f3f9";
-  const cHeaderHover = cs.getPropertyValue("--grid-header-hover").trim() || "#e6ebf7";
-  const cHeaderActive = cs.getPropertyValue("--grid-header-active-bg").trim() || "#dae2ff";
-  const cLine = cs.getPropertyValue("--grid-line").trim() || "#e4e7f0";
-  const cHeaderLine = cs.getPropertyValue("--grid-header-line").trim() || "#d4d9e6";
-  const cText = cs.getPropertyValue("--grid-text").trim() || "#1a1b21";
-  const cMuted = cs.getPropertyValue("--grid-muted").trim() || "#6c7080";
-  const cNull = cs.getPropertyValue("--grid-null-text").trim() || "#a5abc0";
-  const cSelFill = cs.getPropertyValue("--grid-selection-fill").trim() || "rgba(20,108,67,0.11)";
-  const cSelBorder = cs.getPropertyValue("--grid-selection-border").trim() || "#198754";
-  const cDelta = cs.getPropertyValue("--grid-delta-dot").trim() || "#d97706";
-  const cHoverRow = cs.getPropertyValue("--grid-row-hover").trim() || "rgba(20,108,67,0.045)";
-  const cPrimary = cs.getPropertyValue("--md-primary").trim() || "#146c43";
+  const {
+    cCanvasVoid,
+    cBg,
+    cZebra,
+    cHeaderBg,
+    cHeaderHover,
+    cHeaderActive,
+    cLine,
+    cHeaderLine,
+    cText,
+    cMuted,
+    cNull,
+    cSelFill,
+    cSelBorder,
+    cDelta,
+    cHoverRow,
+    cPrimary,
+  } = getGridPalette(resolvedTheme);
 
   ctx.fillStyle = cCanvasVoid;
   ctx.fillRect(0, 0, size.width, size.height);
@@ -198,11 +254,13 @@ export function renderCanvasGrid(params: GridRenderParams): void {
         ctx.fillRect(x, y, w, rowHeight);
       }
 
-      const { value, isDelta } = getCellDisplay(r, c);
+      const { value, isDelta, loaded } = getCellDisplay(r, c);
       const isNum = colMeta.dataType === "BIGINT" || colMeta.dataType === "DOUBLE";
       const availW = Math.max(0, w - CELL_PAD_X * 2);
 
-      if (value === null) {
+      if (!loaded) {
+        // 缓存加载中：不误画 NULL 徽章，避免滚轮滚动瞬间闪灰
+      } else if (value === null) {
         if (showNullBadge && availW > 20) {
           ctx.fillStyle = cNull;
           ctx.font = FONT_NULL;

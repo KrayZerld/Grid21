@@ -16,10 +16,12 @@ use crate::ops::{
     io_import::{self, ReloadPreviewResponse},
     join_dedup::{
         self, DedupPreviewResult, DedupRequest, DedupResult, JoinRequest, JoinResult,
+        MergeRequest, MergeResult,
     },
     sql_console::{self, SqlQueryResult},
     structure::{
-        self, CastPreviewResponse, CellEditInput, CellEditResult, FindMatch, ReplaceResult,
+        self, CastPreviewResponse, CellEditInput, CellEditResult, ClearRangeResult, FindMatch,
+        ReplaceResult,
     },
     view,
 };
@@ -516,12 +518,36 @@ pub async fn replace_all(
 }
 
 #[tauri::command]
+pub async fn clear_column_range(
+    ws: State<'_, SharedWorkspace>,
+    sheet_id: String,
+    col_id: String,
+    start_row: u64,
+    end_row: u64,
+) -> GridResult<ClearRangeResult> {
+    let ws_arc = Arc::clone(&ws);
+    run_blocking(move || {
+        structure::clear_column_range(&ws_arc, &sheet_id, &col_id, start_row, end_row)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn run_vlookup_join(
     ws: State<'_, SharedWorkspace>,
     request: JoinRequest,
 ) -> GridResult<JoinResult> {
     let ws_arc = Arc::clone(&ws);
     run_blocking(move || join_dedup::run_vlookup_join(&ws_arc, request)).await
+}
+
+#[tauri::command]
+pub async fn run_merge_sheets(
+    ws: State<'_, SharedWorkspace>,
+    request: MergeRequest,
+) -> GridResult<MergeResult> {
+    let ws_arc = Arc::clone(&ws);
+    run_blocking(move || join_dedup::run_merge_sheets(&ws_arc, request)).await
 }
 
 #[tauri::command]

@@ -90,12 +90,7 @@ impl Serialize for GridError {
             GridError::Internal(_) => "INTERNAL_ERROR",
         };
         let raw_msg = self.to_string();
-        let message = match self {
-            GridError::DuckDb(_) | GridError::Io(_) | GridError::Internal(_) => {
-                sanitize_error_message(&raw_msg)
-            }
-            _ => raw_msg,
-        };
+        let message = sanitize_error_message(&raw_msg);
         SerializedError { code, message }.serialize(serializer)
     }
 }

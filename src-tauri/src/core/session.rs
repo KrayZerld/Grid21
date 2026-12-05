@@ -1,6 +1,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use duckdb::Connection;
 use sysinfo::System;
@@ -61,12 +62,22 @@ impl SessionContext {
                     Err(_) => false,
                 }
             } else {
-                // 兼容历史遗留无 lock 文件的旧会话目录：仅当无法打开的句柄不存在且目录确实可删时尝试清理
-                let db_path = path.join("session.duckdb");
-                if db_path.exists() {
-                    OpenOptions::new().read(true).write(true).open(&db_path).is_ok()
+                // 兼容历史遗留无 lock 文件的旧会话目录：仅当目录静置超过 10 秒且文件句柄未占用时才清理，
+                // 避免并发启动的兄弟实例刚创建空目录、尚未建 session.lock 时被误删（TOCTOU）
+                let is_stale = fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
+                    .is_some_and(|age| age > Duration::from_secs(10));
+                if !is_stale {
+                    false
                 } else {
-                    true
+                    let db_path = path.join("session.duckdb");
+                    if db_path.exists() {
+                        OpenOptions::new().read(true).write(true).open(&db_path).is_ok()
+                    } else {
+                        true
+                    }
                 }
             };
 

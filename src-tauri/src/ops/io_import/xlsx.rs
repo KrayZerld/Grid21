@@ -28,8 +28,20 @@ pub(super) fn cell_data_to_string(cell: &Data) -> Option<String> {
         }
         Data::Bool(b) => Some(if *b { "true" } else { "false" }.to_string()),
         Data::DateTime(dt) => {
+            if let Some(dur) = dt.is_duration().then(|| dt.as_duration()).flatten() {
+                let total_secs = dur.num_seconds();
+                let sign = if total_secs < 0 { "-" } else { "" };
+                let abs_secs = total_secs.unsigned_abs();
+                let hours = abs_secs / 3600;
+                let mins = (abs_secs % 3600) / 60;
+                let secs = abs_secs % 60;
+                return Some(format!("{}{:02}:{:02}:{:02}", sign, hours, mins, secs));
+            }
             if let Some(naive) = dt.as_datetime() {
-                if naive.time() == NaiveTime::MIN {
+                let serial = dt.as_f64();
+                if (0.0..1.0).contains(&serial) {
+                    Some(naive.time().format("%H:%M:%S").to_string())
+                } else if naive.time() == NaiveTime::MIN {
                     Some(naive.date().format("%Y-%m-%d").to_string())
                 } else {
                     Some(naive.format("%Y-%m-%d %H:%M:%S").to_string())
@@ -38,7 +50,19 @@ pub(super) fn cell_data_to_string(cell: &Data) -> Option<String> {
                 Some(dt.as_f64().to_string())
             }
         }
-        Data::DateTimeIso(s) | Data::DurationIso(s) => Some(s.clone()),
+        Data::DateTimeIso(s) => {
+            let trimmed = s.trim();
+            if let Some(date_only) = trimmed
+                .strip_suffix("T00:00:00")
+                .or_else(|| trimmed.strip_suffix("T00:00:00.000"))
+                .or_else(|| trimmed.strip_suffix("T00:00:00Z"))
+            {
+                Some(date_only.to_string())
+            } else {
+                Some(trimmed.replace('T', " "))
+            }
+        }
+        Data::DurationIso(s) => Some(s.clone()),
         Data::Error(e) => Some(format!("#ERR:{:?}", e)),
     }
 }

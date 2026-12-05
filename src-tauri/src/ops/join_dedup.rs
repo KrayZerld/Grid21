@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::core::error::{GridError, GridResult};
-use crate::core::types::{quote_ident, ColumnMeta, SheetMeta};
+use crate::core::types::{quote_ident, quote_str, ColumnMeta, ColumnType, SheetMeta};
 use crate::core::workspace::{TempTableGuard, WorkspaceManager};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +77,25 @@ pub struct DedupResult {
     pub elapsed_ms: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeRequest {
+    pub sheet_ids: Vec<String>,
+    /// 输出字段名（按用户选择顺序，必须全部属于选中表的列名交集）
+    pub output_columns: Vec<String>,
+    pub include_source_column: bool,
+    pub output_sheet_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeResult {
+    pub sheet: SheetMeta,
+    pub total_rows: u64,
+    pub source_sheets_count: usize,
+    pub elapsed_ms: f64,
+}
+
 /// 功能 1：多表关联（VLOOKUP 严格去重防膨胀 + 标准 SQL JOIN；独立连接无主锁计算 + 事务原子切换）
 pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<JoinResult> {
     let t0 = std::time::Instant::now();
@@ -91,8 +112,8 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
         ));
     }
 
-    // 1. 短锁内刷盘、校验元数据并克隆独立连接
-    let (left_meta, right_meta, work_conn) = {
+    // 1. 短锁内刷盘、校验元数据、记录乐观修订号并克隆独立连接
+    let (left_meta, right_meta, left_rev, work_conn) = {
         let mut inner = ws
             .inner
             .lock()
@@ -117,8 +138,9 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
             .ok_or_else(|| GridError::SheetNotFound(req.right_sheet_id.clone()))?;
 
         WorkspaceManager::ensure_no_active_view(&left_meta, "多表关联 (VLOOKUP/JOIN)")?;
+        let left_rev = inner.sheet_revision(&req.left_sheet_id);
         let conn = inner.conn.try_clone()?;
-        (left_meta, right_meta, conn)
+        (left_meta, right_meta, left_rev, conn)
     };
 
     for k in &req.keys {
@@ -298,6 +320,7 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
         .map_err(|e| GridError::Internal(e.to_string()))?;
 
     let result_meta = if req.output_mode == "append_left" {
+        inner.verify_revision(&left_meta.sheet_id, left_rev)?;
         let idx = inner
             .sheets
             .iter()
@@ -344,6 +367,7 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
             d.pending.clear();
             d.clear_history();
         }
+        inner.bump_revision(&left_meta.sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, &left_meta.sheet_id);
         candidate
     } else {
@@ -465,8 +489,8 @@ pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupRe
         return Err(GridError::InvalidArgument("请至少勾选一列作为去重判定键".into()));
     }
 
-    // 1. 短锁内 flush + 校验 + 克隆独立连接
-    let (src, work_conn) = {
+    // 1. 短锁内 flush + 校验 + 记录乐观修订号 + 克隆独立连接
+    let (src, src_rev, work_conn) = {
         let mut inner = ws
             .inner
             .lock()
@@ -480,8 +504,9 @@ pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupRe
             .cloned()
             .ok_or_else(|| GridError::SheetNotFound(req.sheet_id.clone()))?;
         WorkspaceManager::ensure_no_active_view(&src, "批量去重")?;
+        let src_rev = inner.sheet_revision(&req.sheet_id);
         let conn = inner.conn.try_clone()?;
-        (src, conn)
+        (src, src_rev, conn)
     };
 
     for cid in &req.key_col_ids {
@@ -583,6 +608,7 @@ pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupRe
         .map_err(|e| GridError::Internal(e.to_string()))?;
 
     let (result_meta, duplicates_sheet) = if req.output_mode == "replace_current" {
+        inner.verify_revision(&src.sheet_id, src_rev)?;
         let idx = inner
             .sheets
             .iter()
@@ -660,6 +686,7 @@ pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupRe
             d.pending.clear();
             d.clear_history();
         }
+        inner.bump_revision(&src.sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, &src.sheet_id);
         (updated_meta, dup_meta)
     } else {
@@ -747,6 +774,215 @@ pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupRe
         original_rows: src.total_rows,
         removed_rows,
         remaining_rows,
+        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
+/// 功能 3：多表纵向合并（UNION ALL，按列名交集对齐，同名列类型冲突统一转为 VARCHAR，独立连接无主锁执行）
+pub fn run_merge_sheets(ws: &WorkspaceManager, req: MergeRequest) -> GridResult<MergeResult> {
+    let t0 = std::time::Instant::now();
+    if req.sheet_ids.len() < 2 {
+        return Err(GridError::InvalidArgument("请至少选择 2 张表进行合并".into()));
+    }
+    if req.output_columns.is_empty() {
+        return Err(GridError::InvalidArgument("请至少勾选 1 个输出字段".into()));
+    }
+
+    let mut seen_cols = HashSet::new();
+    for col_name in &req.output_columns {
+        if !seen_cols.insert(col_name.as_str()) {
+            return Err(GridError::InvalidArgument(format!(
+                "输出字段存在重复列名: {}",
+                col_name
+            )));
+        }
+    }
+
+    // 1. 短锁内刷盘所有参与合并的表、校验元数据并克隆独立连接
+    let (source_metas, work_conn) = {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+
+        let mut flushed = HashSet::new();
+        for sid in &req.sheet_ids {
+            if flushed.insert(sid.as_str()) {
+                WorkspaceManager::flush_sheet_inner(&mut inner, sid)?;
+            }
+        }
+
+        let mut metas = Vec::with_capacity(req.sheet_ids.len());
+        for sid in &req.sheet_ids {
+            let meta = inner
+                .sheets
+                .iter()
+                .find(|s| &s.sheet_id == sid)
+                .cloned()
+                .ok_or_else(|| GridError::SheetNotFound(sid.clone()))?;
+            metas.push(meta);
+        }
+        let conn = inner.conn.try_clone()?;
+        (metas, conn)
+    };
+
+    // 2. 严格校验交集列并推导统一目标类型（完全一致保留原类型，存在差异统一 VARCHAR）
+    let mut out_columns: Vec<ColumnMeta> = Vec::with_capacity(
+        req.output_columns.len() + usize::from(req.include_source_column),
+    );
+    let mut per_sheet_col_ids: Vec<Vec<String>> =
+        vec![Vec::with_capacity(req.output_columns.len()); source_metas.len()];
+
+    for (out_idx, col_name) in req.output_columns.iter().enumerate() {
+        let mut resolved_type: Option<ColumnType> = None;
+        for (s_idx, meta) in source_metas.iter().enumerate() {
+            let col = meta
+                .columns
+                .iter()
+                .find(|c| &c.name == col_name)
+                .ok_or_else(|| {
+                    GridError::InvalidArgument(format!(
+                        "表「{}」不存在交集列「{}」",
+                        meta.alias, col_name
+                    ))
+                })?;
+            per_sheet_col_ids[s_idx].push(col.col_id.clone());
+            resolved_type = match resolved_type {
+                None => Some(col.data_type),
+                Some(prev) if prev == col.data_type => Some(prev),
+                Some(_) => Some(ColumnType::Varchar),
+            };
+        }
+
+        out_columns.push(ColumnMeta {
+            col_id: format!("c{}", out_idx),
+            name: col_name.clone(),
+            data_type: resolved_type.unwrap_or(ColumnType::Varchar),
+            width: 140.0,
+        });
+    }
+
+    let source_col_id = if req.include_source_column {
+        let cid = format!("c{}", out_columns.len());
+        let mut src_name = "_source".to_string();
+        let mut suffix = 2usize;
+        while out_columns.iter().any(|c| c.name == src_name) {
+            src_name = format!("_source_{}", suffix);
+            suffix += 1;
+        }
+        out_columns.push(ColumnMeta {
+            col_id: cid.clone(),
+            name: src_name,
+            data_type: ColumnType::Varchar,
+            width: 150.0,
+        });
+        Some(cid)
+    } else {
+        None
+    };
+
+    // 3. 在独立克隆连接上按用户选定表顺序与原行序保序执行 UNION ALL
+    let _ = work_conn.execute_batch("SET preserve_insertion_order=true;");
+    let new_id = WorkspaceManager::next_sheet_id();
+    let new_phys = WorkspaceManager::phys_table_name(&new_id);
+    let mut phys_guard = TempTableGuard::new(&work_conn, new_phys.clone());
+
+    let mut branches = Vec::with_capacity(source_metas.len());
+    for (s_idx, meta) in source_metas.iter().enumerate() {
+        let phys = WorkspaceManager::phys_table_name(&meta.sheet_id);
+        let mut select_items = Vec::with_capacity(out_columns.len() + 2);
+        select_items.push(format!("{}::BIGINT AS __g21_src_ord", s_idx));
+        select_items.push("__rid AS __g21_src_rid".to_string());
+
+        for (out_idx, src_col_id) in per_sheet_col_ids[s_idx].iter().enumerate() {
+            let target_col = &out_columns[out_idx];
+            select_items.push(format!(
+                "CAST({src} AS {ty}) AS {out}",
+                src = quote_ident(src_col_id),
+                ty = target_col.data_type.to_duckdb_sql(),
+                out = quote_ident(&target_col.col_id)
+            ));
+        }
+
+        if let Some(ref scid) = source_col_id {
+            select_items.push(format!(
+                "{}::VARCHAR AS {}",
+                quote_str(&meta.alias),
+                quote_ident(scid)
+            ));
+        }
+
+        branches.push(format!(
+            "SELECT {} FROM {}",
+            select_items.join(", "),
+            quote_ident(&phys)
+        ));
+    }
+
+    let out_col_idents = out_columns
+        .iter()
+        .map(|c| quote_ident(&c.col_id))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let create_sql = format!(
+        "CREATE TABLE {new_phys} AS
+         SELECT (row_number() OVER (ORDER BY __g21_src_ord ASC, __g21_src_rid ASC) - 1)::BIGINT AS __rid,
+                {cols}
+         FROM (
+           {union_sql}
+         ) __g21_merged;",
+        new_phys = quote_ident(phys_guard.name()),
+        cols = out_col_idents,
+        union_sql = branches.join("\n UNION ALL \n")
+    );
+    work_conn.execute_batch(&create_sql)?;
+
+    let total_rows: u64 = work_conn.query_row(
+        &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(phys_guard.name())),
+        [],
+        |r| r.get(0),
+    )?;
+
+    // 4. 短锁注册新表并提交视图
+    let mut inner = ws
+        .inner
+        .lock()
+        .map_err(|e| GridError::Internal(e.to_string()))?;
+
+    let desired_name = req
+        .output_sheet_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{}_merged", source_metas[0].alias));
+    let alias = WorkspaceManager::ensure_unique_alias(&inner.sheets, &desired_name);
+
+    let meta = SheetMeta {
+        sheet_id: new_id.clone(),
+        alias,
+        columns: out_columns,
+        total_rows,
+        visible_rows: total_rows,
+        is_dirty: true,
+        has_active_view: false,
+        sort_specs: Vec::new(),
+        filter_specs: Vec::new(),
+        import_spec: None,
+        can_undo: false,
+        can_redo: false,
+        import_warnings: Vec::new(),
+    };
+    WorkspaceManager::sync_sheet_view(&inner.conn, &meta)?;
+    phys_guard.disarm();
+    inner.sheets.push(meta.clone());
+    inner.deltas.entry(new_id).or_default();
+
+    Ok(MergeResult {
+        sheet: meta,
+        total_rows,
+        source_sheets_count: source_metas.len(),
         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
     })
 }

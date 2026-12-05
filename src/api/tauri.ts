@@ -5,6 +5,7 @@ import type {
   CastPreviewResponse,
   CellEditInput,
   CellEditResult,
+  ClearRangeResult,
   ColumnType,
   DedupPreviewResult,
   DedupRequest,
@@ -17,6 +18,8 @@ import type {
   ImportSpec,
   JoinRequest,
   JoinResult,
+  MergeRequest,
+  MergeResult,
   ReloadPreviewResponse,
   ReplaceResult,
   SelectionStats,
@@ -116,6 +119,18 @@ export const api = {
 
   editCells: (sheetId: string, edits: CellEditInput[]) =>
     invoke<CellEditResult>("edit_cells", { sheetId, edits }),
+  clearColumnRange: (
+    sheetId: string,
+    colId: string,
+    startRow: number,
+    endRow: number
+  ) =>
+    invoke<ClearRangeResult>("clear_column_range", {
+      sheetId,
+      colId,
+      startRow,
+      endRow,
+    }),
   undo: (sheetId: string) => invoke<SheetMeta>("undo", { sheetId }),
   redo: (sheetId: string) => invoke<SheetMeta>("redo", { sheetId }),
 
@@ -184,6 +199,8 @@ export const api = {
 
   runVlookupJoin: (request: JoinRequest) =>
     invoke<JoinResult>("run_vlookup_join", { request }),
+  runMergeSheets: (request: MergeRequest) =>
+    invoke<MergeResult>("run_merge_sheets", { request }),
   previewDedup: (sheetId: string, keyColIds: string[]) =>
     invoke<DedupPreviewResult>("preview_dedup", { sheetId, keyColIds }),
   runDedup: (request: DedupRequest) => invoke<DedupResult>("run_dedup", { request }),

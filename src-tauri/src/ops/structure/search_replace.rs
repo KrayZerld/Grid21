@@ -21,18 +21,23 @@ pub fn find_matches(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let mut inner = ws
-        .inner
-        .lock()
-        .map_err(|e| GridError::Internal(e.to_string()))?;
-    WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+    // 短锁内 flush、拷贝元数据并克隆独立连接，百万行全表查找绝不阻塞全局主锁
+    let (meta, work_conn) = {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
 
-    let meta = inner
-        .sheets
-        .iter()
-        .find(|s| s.sheet_id == sheet_id)
-        .cloned()
-        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+        let meta = inner
+            .sheets
+            .iter()
+            .find(|s| s.sheet_id == sheet_id)
+            .cloned()
+            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+        let conn = inner.conn.try_clone()?;
+        (meta, conn)
+    };
 
     let target_cols: Vec<(usize, &ColumnMeta)> = meta
         .columns
@@ -104,7 +109,7 @@ pub fn find_matches(
         query.to_lowercase()
     };
 
-    let mut stmt = inner.conn.prepare(&sql)?;
+    let mut stmt = work_conn.prepare(&sql)?;
     let mut rows = stmt.query([])?;
     let mut matches = Vec::with_capacity(max_hits.min(64));
 
@@ -248,6 +253,7 @@ pub fn replace_all(
         if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == sheet_id) {
             m.is_dirty = true;
         }
+        inner.bump_revision(sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
     }
 

@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { computeThumbMetrics, ratioToTopRow } from "../../utils/scrollMath";
 
 interface VirtualScrollbarProps {
@@ -17,6 +17,14 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
   onTopRowChange,
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
   const { thumbSize, thumbTop, scrollable } = computeThumbMetrics(
     height,
     totalRows,
@@ -51,12 +59,15 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
       const ratio = nextTop / travel;
       onTopRowChange(ratioToTopRow(ratio, totalRows, visibleRowCapacity));
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("mouseup", cleanup);
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
     };
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", cleanup);
   };
 
   const handleTrackMouseDown = (e: React.MouseEvent) => {
@@ -77,7 +88,6 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
         backgroundColor: "var(--md-surface-container-low)",
         borderColor: "var(--grid-line)",
       }}
-      title={`当前第 ${(topRow + 1).toLocaleString()} 行 / 共 ${totalRows.toLocaleString()} 行`}
     >
       <div
         onMouseDown={handleThumbMouseDown}
@@ -107,6 +117,14 @@ export const HorizontalScrollbar: React.FC<HorizontalScrollbarProps> = ({
   onScrollLeftChange,
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
   const maxScroll = Math.max(0, totalWidth - viewportWidth);
   if (maxScroll <= 0) return null;
 
@@ -137,12 +155,15 @@ export const HorizontalScrollbar: React.FC<HorizontalScrollbarProps> = ({
       const next = Math.min(travel, Math.max(0, startLeft + (ev.clientX - startX)));
       onScrollLeftChange(Math.round((next / travel) * maxScroll));
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("mouseup", cleanup);
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
     };
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", cleanup);
   };
 
   const thumbPercent = Math.min(100, Math.max(8, (viewportWidth / totalWidth) * 100));

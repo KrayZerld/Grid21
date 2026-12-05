@@ -19,6 +19,33 @@ pub struct WorkspaceInner {
     pub conn: Connection,
     pub sheets: Vec<SheetMeta>,
     pub deltas: HashMap<String, SheetDeltaState>,
+    /// 单调递增的表修订号：用于无锁重计算提交前做乐观并发校验（防 TOCTOU 静默覆盖用户编辑）
+    pub revisions: HashMap<String, u64>,
+}
+
+impl WorkspaceInner {
+    pub fn sheet_revision(&self, sheet_id: &str) -> u64 {
+        self.revisions.get(sheet_id).copied().unwrap_or(0)
+    }
+
+    pub fn bump_revision(&mut self, sheet_id: &str) -> u64 {
+        let entry = self.revisions.entry(sheet_id.to_string()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        *entry
+    }
+
+    pub fn verify_revision(&self, sheet_id: &str, expected: u64) -> GridResult<()> {
+        if !self.sheets.iter().any(|s| s.sheet_id == sheet_id) {
+            return Err(GridError::SheetNotFound(sheet_id.to_string()));
+        }
+        if self.sheet_revision(sheet_id) != expected {
+            return Err(GridError::InvalidArgument(
+                "目标表在计算期间已被其他操作修改，为避免覆盖最新更改已取消本次替换，请重试"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// RAII 临时表守卫：任何错误提前返回时自动 DROP 暂存表，防止百万行中间表泄漏占用磁盘
@@ -83,6 +110,7 @@ impl WorkspaceManager {
                 conn,
                 sheets: Vec::new(),
                 deltas: HashMap::new(),
+                revisions: HashMap::new(),
             })),
             sql_interrupts: Arc::new(Mutex::new(HashMap::new())),
             next_sql_id: AtomicU64::new(1),
@@ -283,6 +311,7 @@ impl WorkspaceManager {
         }
 
         inner.sheets[idx].alias = new_alias;
+        inner.bump_revision(sheet_id);
         Ok(inner.sheets[idx].clone())
     }
 
@@ -301,6 +330,7 @@ impl WorkspaceManager {
         Self::drop_sheet_objects(&inner.conn, &meta)?;
         inner.sheets.remove(idx);
         inner.deltas.remove(sheet_id);
+        inner.revisions.remove(sheet_id);
         Ok(inner.sheets.clone())
     }
 

@@ -5,7 +5,7 @@ mod search_replace;
 
 use serde::{Deserialize, Serialize};
 
-pub use cells::{edit_cells, redo, undo};
+pub use cells::{clear_column_range, edit_cells, redo, undo};
 pub use columns::{
     add_column, cast_column_apply, cast_column_preview, drop_column, rename_column,
     reorder_columns,
@@ -29,6 +29,14 @@ pub struct CellEditResult {
     pub sheet: SheetMeta,
     pub resolved_values: Vec<Option<String>>,
     pub formula_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearRangeResult {
+    pub sheet: SheetMeta,
+    pub cleared_rows: u64,
+    pub used_vectorized_sql: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

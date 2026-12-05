@@ -10,9 +10,16 @@ import {
 } from "../../types/grid";
 import { Tooltip } from "../common/Tooltip";
 
+interface KeyPairRow extends JoinKeyPair {
+  uid: number;
+}
+
 export const VlookupModal: React.FC = () => {
-  const { sheets, activeSheetId, setActiveModal, upsertSheet, pushToast } =
-    useWorkspaceStore();
+  const sheets = useWorkspaceStore((s) => s.sheets);
+  const activeSheetId = useWorkspaceStore((s) => s.activeSheetId);
+  const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
 
   const [leftId, setLeftId] = useState(activeSheetId ?? sheets[0]?.sheetId ?? "");
   const [rightId, setRightId] = useState(
@@ -28,8 +35,10 @@ export const VlookupModal: React.FC = () => {
   const [castKeysAsText, setCastKeysAsText] = useState(false);
   const [outputName, setOutputName] = useState("");
   const [bringSearch, setBringSearch] = useState("");
-  const [keys, setKeys] = useState<JoinKeyPair[]>(() => [
+  const nextKeyUidRef = React.useRef(2);
+  const [keys, setKeys] = useState<KeyPairRow[]>(() => [
     {
+      uid: 1,
       leftColId: leftSheet?.columns[0]?.colId ?? "",
       rightColId: rightSheet?.columns[0]?.colId ?? "",
     },
@@ -84,7 +93,7 @@ export const VlookupModal: React.FC = () => {
       const res = await api.runVlookupJoin({
         leftSheetId: leftId,
         rightSheetId: rightId,
-        keys,
+        keys: keys.map(({ leftColId, rightColId }) => ({ leftColId, rightColId })),
         bringCols: selectedBring,
         mode,
         castKeysAsText: castKeysAsText || hasTypeMismatch,
@@ -143,6 +152,7 @@ export const VlookupModal: React.FC = () => {
                   const ls = sheets.find((s) => s.sheetId === id);
                   setKeys([
                     {
+                      uid: nextKeyUidRef.current++,
                       leftColId: ls?.columns[0]?.colId ?? "",
                       rightColId: rightSheet?.columns[0]?.colId ?? "",
                     },
@@ -170,6 +180,7 @@ export const VlookupModal: React.FC = () => {
                   const rs = sheets.find((s) => s.sheetId === id);
                   setKeys([
                     {
+                      uid: nextKeyUidRef.current++,
                       leftColId: leftSheet?.columns[0]?.colId ?? "",
                       rightColId: rs?.columns[0]?.colId ?? "",
                     },
@@ -236,6 +247,7 @@ export const VlookupModal: React.FC = () => {
                     setKeys((prev) => [
                       ...prev,
                       {
+                        uid: nextKeyUidRef.current++,
                         leftColId: leftSheet?.columns[0]?.colId ?? "",
                         rightColId: rightSheet?.columns[0]?.colId ?? "",
                       },
@@ -248,14 +260,14 @@ export const VlookupModal: React.FC = () => {
                 </button>
               </Tooltip>
             </div>
-            {keys.map((k, idx) => (
-              <div key={idx} className="flex items-center gap-2">
+            {keys.map((k) => (
+              <div key={k.uid} className="flex items-center gap-2">
                 <select
                   value={k.leftColId}
                   onChange={(e) =>
                     setKeys((prev) =>
-                      prev.map((item, i) =>
-                        i === idx ? { ...item, leftColId: e.target.value } : item
+                      prev.map((item) =>
+                        item.uid === k.uid ? { ...item, leftColId: e.target.value } : item
                       )
                     )
                   }
@@ -272,8 +284,8 @@ export const VlookupModal: React.FC = () => {
                   value={k.rightColId}
                   onChange={(e) =>
                     setKeys((prev) =>
-                      prev.map((item, i) =>
-                        i === idx ? { ...item, rightColId: e.target.value } : item
+                      prev.map((item) =>
+                        item.uid === k.uid ? { ...item, rightColId: e.target.value } : item
                       )
                     )
                   }
@@ -287,7 +299,7 @@ export const VlookupModal: React.FC = () => {
                 </select>
                 {keys.length > 1 && (
                   <button
-                    onClick={() => setKeys((prev) => prev.filter((_, i) => i !== idx))}
+                    onClick={() => setKeys((prev) => prev.filter((item) => item.uid !== k.uid))}
                     className="w-8 h-8 rounded-lg flex items-center justify-center hover:text-red-500 hover:bg-[var(--md-surface-container-highest)] cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-4 h-4" />

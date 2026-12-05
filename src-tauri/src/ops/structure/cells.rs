@@ -6,7 +6,9 @@ use crate::core::types::{quote_ident, ColumnMeta, SheetMeta};
 use crate::core::workspace::{WorkspaceInner, WorkspaceManager};
 use crate::ops::formula::translate_column_formula;
 
-use super::{CellEditInput, CellEditResult};
+use super::{CellEditInput, CellEditResult, ClearRangeResult};
+
+const CLEAR_DELTA_LIMIT: u64 = 5_000;
 
 pub(super) fn resolve_orig_rid(
     inner: &WorkspaceInner,
@@ -137,10 +139,20 @@ pub fn edit_cells(
                     .conn
                     .query_row(&eval_sql, [], |r| r.get(0))
                     .map_err(|e| {
-                        GridError::TypeValidation(format!(
-                            "列级表达式求值失败（请检查列类型是否已显式转换）: {}",
-                            e
-                        ))
+                        let msg = e.to_string();
+                        let lower = msg.to_ascii_lowercase();
+                        if lower.contains("conversion")
+                            || lower.contains("cast")
+                            || lower.contains("binder")
+                            || lower.contains("out of range")
+                        {
+                            GridError::TypeValidation(format!(
+                                "列级表达式求值失败（请检查列类型是否已显式转换）: {}",
+                                msg
+                            ))
+                        } else {
+                            GridError::DuckDb(e)
+                        }
                     })?;
                 let validated = col.data_type.validate_input(&evaluated)?;
                 formula_hint = Some(trimmed.to_string());
@@ -182,6 +194,7 @@ pub fn edit_cells(
         if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == sheet_id) {
             m.is_dirty = true;
         }
+        inner.bump_revision(sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
     }
 
@@ -285,6 +298,7 @@ pub fn undo(ws: &WorkspaceManager, sheet_id: &str) -> GridResult<SheetMeta> {
             delta.redo_stack.push(popped);
         }
     }
+    inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
 
     inner
@@ -323,6 +337,7 @@ pub fn redo(ws: &WorkspaceManager, sheet_id: &str) -> GridResult<SheetMeta> {
             delta.undo_stack.push_back(popped);
         }
     }
+    inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
 
     inner
@@ -331,4 +346,187 @@ pub fn redo(ws: &WorkspaceManager, sheet_id: &str) -> GridResult<SheetMeta> {
         .find(|s| s.sheet_id == sheet_id)
         .cloned()
         .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))
+}
+
+/// 单列选区批量清空（≤ 5,000 行走 DeltaMap 支持 Ctrl+Z 撤销；> 5,000 行走 DuckDB 向量化 UPDATE，精准仅清当前可见行）
+pub fn clear_column_range(
+    ws: &WorkspaceManager,
+    sheet_id: &str,
+    col_id: &str,
+    start_row: u64,
+    end_row: u64,
+) -> GridResult<ClearRangeResult> {
+    let mut inner = ws
+        .inner
+        .lock()
+        .map_err(|e| GridError::Internal(e.to_string()))?;
+
+    let meta = inner
+        .sheets
+        .iter()
+        .find(|s| s.sheet_id == sheet_id)
+        .cloned()
+        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+
+    if !meta.columns.iter().any(|c| c.col_id == col_id) {
+        return Err(GridError::ColumnNotFound(col_id.to_string()));
+    }
+
+    if meta.visible_rows == 0 {
+        return Ok(ClearRangeResult {
+            sheet: meta,
+            cleared_rows: 0,
+            used_vectorized_sql: false,
+        });
+    }
+
+    let r0 = start_row.min(end_row).min(meta.visible_rows - 1);
+    let r1 = start_row.max(end_row).min(meta.visible_rows - 1);
+    let row_span = r1 - r0 + 1;
+    let phys = WorkspaceManager::phys_table_name(sheet_id);
+    let col_ident = quote_ident(col_id);
+
+    if row_span <= CLEAR_DELTA_LIMIT {
+        let query_sql = if meta.has_active_view {
+            let view = WorkspaceManager::view_table_name(sheet_id);
+            format!(
+                "SELECT v.orig_rid::UBIGINT, CAST(p.{col} AS VARCHAR)
+                 FROM {view} v
+                 JOIN {phys} p ON v.orig_rid = p.__rid
+                 WHERE v.__vrid BETWEEN {r0} AND {r1}
+                 ORDER BY v.__vrid ASC",
+                col = col_ident,
+                view = quote_ident(&view),
+                phys = quote_ident(&phys),
+                r0 = r0,
+                r1 = r1
+            )
+        } else {
+            format!(
+                "SELECT p.__rid::UBIGINT, CAST(p.{col} AS VARCHAR)
+                 FROM {phys} p
+                 WHERE p.__rid BETWEEN {r0} AND {r1}
+                 ORDER BY p.__rid ASC",
+                col = col_ident,
+                phys = quote_ident(&phys),
+                r0 = r0,
+                r1 = r1
+            )
+        };
+
+        let mut rows_data: Vec<(u64, Option<String>)> = Vec::with_capacity(row_span as usize);
+        {
+            let mut stmt = inner.conn.prepare(&query_sql)?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let rid: u64 = r.get(0)?;
+                let db_val: Option<String> = r.get(1)?;
+                rows_data.push((rid, db_val));
+            }
+        }
+
+        let mut changes = Vec::new();
+        {
+            let delta = inner.deltas.entry(sheet_id.to_string()).or_default();
+            for (rid, db_val) in rows_data {
+                let old_val = match delta.get_override(rid, col_id) {
+                    Some(ov) => ov.clone(),
+                    None => db_val,
+                };
+                if old_val.is_some() {
+                    changes.push(CellChange {
+                        orig_rid: rid,
+                        col_id: col_id.to_string(),
+                        old_val,
+                        new_val: None,
+                    });
+                }
+            }
+            if !changes.is_empty() {
+                for ch in &changes {
+                    delta.set_override(ch.orig_rid, ch.col_id.clone(), None);
+                }
+                let cleared_num = changes.len() as u64;
+                delta.push_undo(UndoEntry::CellBatch(changes));
+                if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == sheet_id) {
+                    m.is_dirty = true;
+                }
+                inner.bump_revision(sheet_id);
+                WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
+                let updated = inner
+                    .sheets
+                    .iter()
+                    .find(|s| s.sheet_id == sheet_id)
+                    .cloned()
+                    .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+                return Ok(ClearRangeResult {
+                    sheet: updated,
+                    cleared_rows: cleared_num,
+                    used_vectorized_sql: false,
+                });
+            }
+        }
+
+        return Ok(ClearRangeResult {
+            sheet: meta,
+            cleared_rows: 0,
+            used_vectorized_sql: false,
+        });
+    }
+
+    // 大选区：先刷盘未落盘小编辑，再事务内执行 DuckDB 向量化列清空（精准仅清当前可见行）
+    WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+
+    let update_sql = if meta.has_active_view {
+        let view = WorkspaceManager::view_table_name(sheet_id);
+        format!(
+            "UPDATE {phys} SET {col} = NULL WHERE __rid IN (SELECT orig_rid FROM {view} WHERE __vrid BETWEEN {r0} AND {r1});",
+            phys = quote_ident(&phys),
+            col = col_ident,
+            view = quote_ident(&view),
+            r0 = r0,
+            r1 = r1
+        )
+    } else {
+        format!(
+            "UPDATE {phys} SET {col} = NULL WHERE __rid BETWEEN {r0} AND {r1};",
+            phys = quote_ident(&phys),
+            col = col_ident,
+            r0 = r0,
+            r1 = r1
+        )
+    };
+
+    let tx_res: GridResult<()> = (|| {
+        inner.conn.execute_batch("BEGIN TRANSACTION;")?;
+        inner.conn.execute_batch(&update_sql)?;
+        inner.conn.execute_batch("COMMIT;")?;
+        Ok(())
+    })();
+    if let Err(err) = tx_res {
+        let _ = inner.conn.execute_batch("ROLLBACK;");
+        return Err(err);
+    }
+
+    if let Some(d) = inner.deltas.get_mut(sheet_id) {
+        d.clear_history();
+    }
+    if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == sheet_id) {
+        m.is_dirty = true;
+    }
+    inner.bump_revision(sheet_id);
+    WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
+
+    let updated = inner
+        .sheets
+        .iter()
+        .find(|s| s.sheet_id == sheet_id)
+        .cloned()
+        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+
+    Ok(ClearRangeResult {
+        sheet: updated,
+        cleared_rows: row_span,
+        used_vectorized_sql: true,
+    })
 }

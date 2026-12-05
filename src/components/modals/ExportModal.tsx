@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, BookmarkPlus, Trash2, X } from "lucide-react";
 import { api } from "../../api/tauri";
@@ -12,8 +12,11 @@ import {
 import { Tooltip } from "../common/Tooltip";
 
 export const ExportModal: React.FC = () => {
-  const { sheets, activeSheetId, setActiveModal, pushToast } = useWorkspaceStore();
-  const sheet = sheets.find((s) => s.sheetId === activeSheetId);
+  const sheet = useWorkspaceStore((s) =>
+    s.sheets.find((item) => item.sheetId === s.activeSheetId)
+  );
+  const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
 
   const [format, setFormat] = useState<ExportConfig["format"]>("csv");
   const [useActiveView, setUseActiveView] = useState(Boolean(sheet?.hasActiveView));
@@ -39,6 +42,17 @@ export const ExportModal: React.FC = () => {
   const [templates, setTemplates] = useState<ExportTemplate[]>([]);
   const [tplName, setTplName] = useState("");
   const [exporting, setExporting] = useState(false);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+
+  const includedCount = fields.filter((f) => f.included).length;
+  const allIncluded = fields.length > 0 && includedCount === fields.length;
+  const someIncluded = includedCount > 0 && includedCount < fields.length;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someIncluded;
+    }
+  }, [someIncluded]);
 
   useEffect(() => {
     api
@@ -115,11 +129,26 @@ export const ExportModal: React.FC = () => {
 
   const handleExport = async () => {
     const ext = format === "csv" ? (delimiter === "\t" ? "tsv" : "csv") : format;
-    const targetPath = await save({
-      defaultPath: `${sheet.alias}.${ext}`,
-      filters: [{ name: format.toUpperCase(), extensions: [ext] }],
-    });
+    let targetPath: string | null = null;
+    try {
+      targetPath = await save({
+        defaultPath: `${sheet.alias}.${ext}`,
+        filters: [{ name: format.toUpperCase(), extensions: [ext] }],
+      });
+    } catch (e) {
+      pushToast("error", formatError(e).message);
+      return;
+    }
     if (!targetPath) return;
+
+    const normalizedChunkRows = Math.max(1, Math.min(1_048_500, Math.floor(xlsxChunkRows || 1_000_000)));
+    const normalizedFields = fields.map((f) => ({
+      ...f,
+      decimalPlaces:
+        f.decimalPlaces !== null && Number.isFinite(f.decimalPlaces)
+          ? Math.max(0, Math.min(12, Math.trunc(f.decimalPlaces)))
+          : null,
+    }));
 
     setExporting(true);
     try {
@@ -133,9 +162,9 @@ export const ExportModal: React.FC = () => {
         quoteAll,
         nullRepr,
         xlsxSplitMode,
-        xlsxChunkRows,
+        xlsxChunkRows: normalizedChunkRows,
         parquetCompression,
-        fields,
+        fields: normalizedFields,
       });
       pushToast(
         "success",
@@ -188,7 +217,11 @@ export const ExportModal: React.FC = () => {
                 <button
                   onClick={async (e) => {
                     e.stopPropagation();
-                    setTemplates(await api.deleteExportTemplate(t.id));
+                    try {
+                      setTemplates(await api.deleteExportTemplate(t.id));
+                    } catch (err) {
+                      pushToast("error", formatError(err).message);
+                    }
                   }}
                   className="opacity-60 hover:text-red-500 cursor-pointer"
                 >
@@ -343,9 +376,21 @@ export const ExportModal: React.FC = () => {
                 <div className="text-xs opacity-80">单分片最大行数</div>
                 <input
                   type="number"
-                  value={xlsxChunkRows}
-                  onChange={(e) => setXlsxChunkRows(Number(e.target.value) || 1_000_000)}
-                  min={10000}
+                  value={xlsxChunkRows > 0 ? xlsxChunkRows : ""}
+                  onChange={(e) => {
+                    if (e.target.value === "") {
+                      setXlsxChunkRows(0);
+                      return;
+                    }
+                    const parsed = Number(e.target.value);
+                    setXlsxChunkRows(Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0);
+                  }}
+                  onBlur={() => {
+                    if (!xlsxChunkRows || xlsxChunkRows < 1) {
+                      setXlsxChunkRows(1_000_000);
+                    }
+                  }}
+                  min={1}
                   max={1048500}
                   className="g21-field w-full h-8 rounded-lg px-2.5 text-xs"
                 />
@@ -386,20 +431,62 @@ export const ExportModal: React.FC = () => {
               }}
             >
               <table className="w-full text-left border-collapse text-xs">
-                <thead>
+                <thead className="sticky top-0 z-20">
                   <tr
-                    className="border-b sticky top-0 opacity-80"
+                    className="border-b"
                     style={{
                       backgroundColor: "var(--md-surface-container-high)",
                       borderColor: "var(--grid-line)",
+                      color: "var(--md-on-surface-variant)",
                     }}
                   >
-                    <th className="p-2 w-9 text-center">选</th>
-                    <th className="p-2 w-14">顺序</th>
-                    <th className="p-2">导出列名</th>
-                    {format === "xlsx" && <th className="p-2 w-24 text-center">纯文本</th>}
-                    <th className="p-2 w-32">日期格式</th>
-                    <th className="p-2 w-20">小数位</th>
+                    <th
+                      className="p-2 w-9 text-center"
+                      style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                    >
+                      <input
+                        ref={selectAllRef}
+                        type="checkbox"
+                        checked={allIncluded}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setFields((prev) => prev.map((item) => ({ ...item, included: checked })));
+                        }}
+                        aria-label="全选或取消全选导出字段"
+                      />
+                    </th>
+                    <th
+                      className="p-2 w-14"
+                      style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                    >
+                      顺序
+                    </th>
+                    <th
+                      className="p-2"
+                      style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                    >
+                      导出列名
+                    </th>
+                    {format === "xlsx" && (
+                      <th
+                        className="p-2 w-24 text-center"
+                        style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                      >
+                        纯文本
+                      </th>
+                    )}
+                    <th
+                      className="p-2 w-32"
+                      style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                    >
+                      日期格式
+                    </th>
+                    <th
+                      className="p-2 w-20"
+                      style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                    >
+                      小数位
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -487,21 +574,27 @@ export const ExportModal: React.FC = () => {
                         <input
                           type="number"
                           min={0}
-                          max={8}
+                          max={12}
+                          step={1}
                           value={f.decimalPlaces ?? ""}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const parsed = raw === "" ? null : Number(raw);
+                            const normalized =
+                              parsed !== null && Number.isFinite(parsed)
+                                ? Math.max(0, Math.min(12, Math.trunc(parsed)))
+                                : null;
                             setFields((prev) =>
                               prev.map((item, i) =>
                                 i === idx
                                   ? {
                                       ...item,
-                                      decimalPlaces:
-                                        e.target.value === "" ? null : Number(e.target.value),
+                                      decimalPlaces: normalized,
                                     }
                                   : item
                               )
-                            )
-                          }
+                            );
+                          }}
                           placeholder="-"
                           className="g21-field w-full h-7 rounded px-2 text-xs"
                         />

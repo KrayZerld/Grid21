@@ -141,50 +141,52 @@ pub(super) fn commit_staged_sheet_atomic(
         import_warnings,
     } = commit;
     if let Some(old_id) = replace_sheet_id {
-        if let Some(idx) = inner.sheets.iter().position(|s| s.sheet_id == old_id) {
-            let phys = WorkspaceManager::phys_table_name(old_id);
-            let view_tbl = WorkspaceManager::view_table_name(old_id);
-            let current_alias = inner.sheets[idx].alias.clone();
+        let Some(idx) = inner.sheets.iter().position(|s| s.sheet_id == old_id) else {
+            return Err(GridError::SheetNotFound(old_id.to_string()));
+        };
+        let phys = WorkspaceManager::phys_table_name(old_id);
+        let view_tbl = WorkspaceManager::view_table_name(old_id);
+        let current_alias = inner.sheets[idx].alias.clone();
 
-            let mut candidate = inner.sheets[idx].clone();
-            candidate.columns = columns;
-            candidate.total_rows = total_rows;
-            candidate.visible_rows = total_rows;
-            candidate.is_dirty = false;
-            candidate.has_active_view = false;
-            candidate.sort_specs.clear();
-            candidate.filter_specs.clear();
-            candidate.import_spec = import_spec;
-            candidate.can_undo = false;
-            candidate.can_redo = false;
-            candidate.import_warnings = import_warnings;
+        let mut candidate = inner.sheets[idx].clone();
+        candidate.columns = columns;
+        candidate.total_rows = total_rows;
+        candidate.visible_rows = total_rows;
+        candidate.is_dirty = false;
+        candidate.has_active_view = false;
+        candidate.sort_specs.clear();
+        candidate.filter_specs.clear();
+        candidate.import_spec = import_spec;
+        candidate.can_undo = false;
+        candidate.can_redo = false;
+        candidate.import_warnings = import_warnings;
 
-            let tx_res: GridResult<()> = (|| {
-                inner.conn.execute_batch("BEGIN TRANSACTION;")?;
-                inner.conn.execute_batch(&format!(
-                    "DROP VIEW IF EXISTS {alias};
-                     DROP TABLE IF EXISTS {view};
-                     DROP TABLE IF EXISTS {phys};
-                     ALTER TABLE {staged} RENAME TO {phys};",
-                    alias = quote_ident(&current_alias),
-                    view = quote_ident(&view_tbl),
-                    phys = quote_ident(&phys),
-                    staged = quote_ident(staged_guard.name())
-                ))?;
-                WorkspaceManager::sync_sheet_view(&inner.conn, &candidate)?;
-                inner.conn.execute_batch("COMMIT;")?;
-                Ok(())
-            })();
-            if let Err(err) = tx_res {
-                let _ = inner.conn.execute_batch("ROLLBACK;");
-                return Err(err);
-            }
-
-            staged_guard.disarm();
-            inner.deltas.remove(old_id);
-            inner.sheets[idx] = candidate.clone();
-            return Ok(candidate);
+        let tx_res: GridResult<()> = (|| {
+            inner.conn.execute_batch("BEGIN TRANSACTION;")?;
+            inner.conn.execute_batch(&format!(
+                "DROP VIEW IF EXISTS {alias};
+                 DROP TABLE IF EXISTS {view};
+                 DROP TABLE IF EXISTS {phys};
+                 ALTER TABLE {staged} RENAME TO {phys};",
+                alias = quote_ident(&current_alias),
+                view = quote_ident(&view_tbl),
+                phys = quote_ident(&phys),
+                staged = quote_ident(staged_guard.name())
+            ))?;
+            WorkspaceManager::sync_sheet_view(&inner.conn, &candidate)?;
+            inner.conn.execute_batch("COMMIT;")?;
+            Ok(())
+        })();
+        if let Err(err) = tx_res {
+            let _ = inner.conn.execute_batch("ROLLBACK;");
+            return Err(err);
         }
+
+        staged_guard.disarm();
+        inner.deltas.remove(old_id);
+        inner.sheets[idx] = candidate.clone();
+        inner.bump_revision(old_id);
+        return Ok(candidate);
     }
 
     let sheet_id = WorkspaceManager::next_sheet_id();

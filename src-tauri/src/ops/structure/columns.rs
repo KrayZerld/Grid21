@@ -1,3 +1,5 @@
+use duckdb::Connection;
+
 use crate::core::delta::UndoEntry;
 use crate::core::error::{GridError, GridResult};
 use crate::core::types::{quote_ident, ColumnMeta, ColumnType, SheetMeta};
@@ -75,6 +77,7 @@ pub fn add_column(
         d.clear_history();
     }
     inner.sheets[idx] = candidate;
+    inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
     Ok(inner.sheets[idx].clone())
 }
@@ -138,6 +141,7 @@ pub fn drop_column(ws: &WorkspaceManager, sheet_id: &str, col_id: &str) -> GridR
     if let Some(d) = inner.deltas.get_mut(sheet_id) {
         d.clear_history();
     }
+    inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
     Ok(inner.sheets[idx].clone())
 }
@@ -198,6 +202,7 @@ pub fn rename_column(
             old_name,
             new_name: trimmed.to_string(),
         });
+    inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
 
     Ok(inner.sheets[idx].clone())
@@ -242,9 +247,146 @@ pub fn reorder_columns(
             old_order,
             new_order,
         });
+    inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
 
     Ok(inner.sheets[idx].clone())
+}
+
+/// 构建列类型转换解析表达式（预检与实际转换共用同一逻辑）
+/// 对 DATE / TIMESTAMP 额外兼容 Excel 1900 序列号（如 "46240" -> 2026-08-06）及常见斜杠/点/中文/8位日期格式
+fn build_try_parse_expr(col_ident: &str, target_type: ColumnType) -> String {
+    let v = format!("trim(CAST({} AS VARCHAR))", col_ident);
+    match target_type {
+        ColumnType::Date => format!(
+            "COALESCE(
+                TRY_CAST({v} AS DATE),
+                CAST(TRY_CAST({v} AS TIMESTAMP) AS DATE),
+                CAST(try_strptime({v}, '%Y/%m/%d') AS DATE),
+                CAST(try_strptime({v}, '%Y.%m.%d') AS DATE),
+                CAST(try_strptime({v}, '%Y年%m月%d日') AS DATE),
+                CAST(try_strptime({v}, '%Y/%m/%d %H:%M:%S') AS DATE),
+                CAST(try_strptime({v}, '%Y/%m/%d %H:%M') AS DATE),
+                CAST(try_strptime({v}, '%Y-%m-%d %H:%M') AS DATE),
+                CAST(try_strptime({v}, '%Y年%m月%d日 %H:%M:%S') AS DATE),
+                CASE
+                    WHEN regexp_matches({v}, '^(19|20)\\d{{2}}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])$')
+                    THEN CAST(try_strptime({v}, '%Y%m%d') AS DATE)
+                END,
+                CASE
+                    WHEN regexp_matches({v}, '^\\d+(\\.\\d+)?$')
+                     AND TRY_CAST({v} AS DOUBLE) >= 1.0
+                     AND TRY_CAST({v} AS DOUBLE) < 2958466.0
+                    THEN CASE
+                        WHEN TRY_CAST({v} AS DOUBLE) >= 60.0
+                        THEN DATE '1899-12-30' + CAST(floor(TRY_CAST({v} AS DOUBLE)) AS INTEGER)
+                        ELSE DATE '1899-12-31' + CAST(floor(TRY_CAST({v} AS DOUBLE)) AS INTEGER)
+                    END
+                END
+            )",
+            v = v
+        ),
+        ColumnType::Timestamp => format!(
+            "COALESCE(
+                TRY_CAST({v} AS TIMESTAMP),
+                try_strptime({v}, '%Y/%m/%d %H:%M:%S.%f'),
+                try_strptime({v}, '%Y/%m/%d %H:%M:%S'),
+                try_strptime({v}, '%Y/%m/%d %H:%M'),
+                try_strptime({v}, '%Y-%m-%d %H:%M'),
+                try_strptime({v}, '%Y年%m月%d日 %H:%M:%S'),
+                try_strptime({v}, '%Y/%m/%d'),
+                try_strptime({v}, '%Y.%m.%d'),
+                try_strptime({v}, '%Y年%m月%d日'),
+                CASE
+                    WHEN regexp_matches({v}, '^(19|20)\\d{{2}}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])$')
+                    THEN try_strptime({v}, '%Y%m%d')
+                END,
+                CASE
+                    WHEN regexp_matches({v}, '^\\d+(\\.\\d+)?$')
+                     AND TRY_CAST({v} AS DOUBLE) >= 1.0
+                     AND TRY_CAST({v} AS DOUBLE) < 2958466.0
+                    THEN CAST(
+                        CASE
+                            WHEN TRY_CAST({v} AS DOUBLE) >= 60.0
+                            THEN DATE '1899-12-30' + CAST(floor(TRY_CAST({v} AS DOUBLE)) AS INTEGER)
+                            ELSE DATE '1899-12-31' + CAST(floor(TRY_CAST({v} AS DOUBLE)) AS INTEGER)
+                        END AS TIMESTAMP
+                    ) + to_milliseconds(
+                        CAST(round((TRY_CAST({v} AS DOUBLE) - floor(TRY_CAST({v} AS DOUBLE))) * 86400000.0) AS BIGINT)
+                    )
+                END
+            )",
+            v = v
+        ),
+        _ => format!("TRY_CAST({v} AS {ty})", v = v, ty = target_type.to_duckdb_sql()),
+    }
+}
+
+fn cast_column_preview_on_conn(
+    conn: &Connection,
+    sheet_id: &str,
+    col_id: &str,
+    target_type: ColumnType,
+) -> GridResult<CastPreviewResponse> {
+    let phys = WorkspaceManager::phys_table_name(sheet_id);
+    let col_ident = quote_ident(col_id);
+
+    if target_type == ColumnType::Varchar {
+        let total_non_null: u64 = conn.query_row(
+            &format!(
+                "SELECT COUNT({c})::UBIGINT FROM {t}",
+                c = col_ident,
+                t = quote_ident(&phys)
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        return Ok(CastPreviewResponse {
+            total_non_null,
+            invalid_count: 0,
+            invalid_samples: vec![],
+        });
+    }
+
+    let parse_expr = build_try_parse_expr(&col_ident, target_type);
+    let sql = format!(
+        "SELECT
+           COUNT(*) FILTER (WHERE {c} IS NOT NULL AND trim(CAST({c} AS VARCHAR)) <> '')::UBIGINT,
+           COUNT(*) FILTER (WHERE {c} IS NOT NULL AND trim(CAST({c} AS VARCHAR)) <> '' AND ({parse}) IS NULL)::UBIGINT
+         FROM {t}",
+        c = col_ident,
+        parse = parse_expr,
+        t = quote_ident(&phys)
+    );
+    let (total_non_null, invalid_count): (u64, u64) = conn
+        .query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+
+    let mut invalid_samples = Vec::new();
+    if invalid_count > 0 {
+        let sample_sql = format!(
+            "SELECT DISTINCT CAST({c} AS VARCHAR)
+             FROM {t}
+             WHERE {c} IS NOT NULL AND trim(CAST({c} AS VARCHAR)) <> ''
+               AND ({parse}) IS NULL
+             LIMIT 5",
+            c = col_ident,
+            parse = parse_expr,
+            t = quote_ident(&phys)
+        );
+        let mut stmt = conn.prepare(&sample_sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            if let Some(s) = r.get::<_, Option<String>>(0)? {
+                invalid_samples.push(s);
+            }
+        }
+    }
+
+    Ok(CastPreviewResponse {
+        total_non_null,
+        invalid_count,
+        invalid_samples,
+    })
 }
 
 fn cast_column_preview_locked(
@@ -263,81 +405,35 @@ fn cast_column_preview_locked(
         .iter()
         .find(|c| c.col_id == col_id)
         .ok_or_else(|| GridError::ColumnNotFound(col_id.to_string()))?;
-
-    let phys = WorkspaceManager::phys_table_name(sheet_id);
-    let col_ident = quote_ident(col_id);
-
-    if target_type == ColumnType::Varchar {
-        let total_non_null: u64 = inner.conn.query_row(
-            &format!(
-                "SELECT COUNT({c})::UBIGINT FROM {t}",
-                c = col_ident,
-                t = quote_ident(&phys)
-            ),
-            [],
-            |r| r.get(0),
-        )?;
-        return Ok(CastPreviewResponse {
-            total_non_null,
-            invalid_count: 0,
-            invalid_samples: vec![],
-        });
-    }
-
-    let sql = format!(
-        "SELECT
-           COUNT(*) FILTER (WHERE {c} IS NOT NULL AND trim(CAST({c} AS VARCHAR)) <> '')::UBIGINT,
-           COUNT(*) FILTER (WHERE {c} IS NOT NULL AND trim(CAST({c} AS VARCHAR)) <> '' AND TRY_CAST(trim(CAST({c} AS VARCHAR)) AS {ty}) IS NULL)::UBIGINT
-         FROM {t}",
-        c = col_ident,
-        ty = target_type.to_duckdb_sql(),
-        t = quote_ident(&phys)
-    );
-    let (total_non_null, invalid_count): (u64, u64) = inner
-        .conn
-        .query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-
-    let mut invalid_samples = Vec::new();
-    if invalid_count > 0 {
-        let sample_sql = format!(
-            "SELECT DISTINCT CAST({c} AS VARCHAR)
-             FROM {t}
-             WHERE {c} IS NOT NULL AND trim(CAST({c} AS VARCHAR)) <> ''
-               AND TRY_CAST(trim(CAST({c} AS VARCHAR)) AS {ty}) IS NULL
-             LIMIT 5",
-            c = col_ident,
-            ty = target_type.to_duckdb_sql(),
-            t = quote_ident(&phys)
-        );
-        let mut stmt = inner.conn.prepare(&sample_sql)?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            if let Some(s) = r.get::<_, Option<String>>(0)? {
-                invalid_samples.push(s);
-            }
-        }
-    }
-
-    Ok(CastPreviewResponse {
-        total_non_null,
-        invalid_count,
-        invalid_samples,
-    })
+    cast_column_preview_on_conn(&inner.conn, sheet_id, col_id, target_type)
 }
 
-/// 严格显式列类型转换预检：统计无法解析的脏值行数与样本
+/// 严格显式列类型转换预检：短锁 flush + 校验 + 克隆独立连接，百万行正则扫表不阻塞主锁
 pub fn cast_column_preview(
     ws: &WorkspaceManager,
     sheet_id: &str,
     col_id: &str,
     target_type: ColumnType,
 ) -> GridResult<CastPreviewResponse> {
-    let mut inner = ws
-        .inner
-        .lock()
-        .map_err(|e| GridError::Internal(e.to_string()))?;
-    WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-    cast_column_preview_locked(&inner, sheet_id, col_id, target_type)
+    let work_conn = {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+        let meta = inner
+            .sheets
+            .iter()
+            .find(|s| s.sheet_id == sheet_id)
+            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+        let _col = meta
+            .columns
+            .iter()
+            .find(|c| c.col_id == col_id)
+            .ok_or_else(|| GridError::ColumnNotFound(col_id.to_string()))?;
+        inner.conn.try_clone()?
+    };
+    cast_column_preview_on_conn(&work_conn, sheet_id, col_id, target_type)
 }
 
 /// 同锁原子校验与转换（消除 TOCTOU 竞态；nullify_invalid=false 使用严格 CAST 且包裹事务）
@@ -393,18 +489,20 @@ pub fn cast_column_apply(
     let alias = candidate.alias.clone();
     let col_ident = quote_ident(col_id);
 
+    let parse_expr = build_try_parse_expr(&col_ident, target_type);
     let using_expr = if target_type == ColumnType::Varchar {
         format!("CAST({} AS VARCHAR)", col_ident)
     } else if nullify_invalid {
         format!(
-            "CASE WHEN {c} IS NULL OR trim(CAST({c} AS VARCHAR)) = '' THEN NULL ELSE TRY_CAST(trim(CAST({c} AS VARCHAR)) AS {ty}) END",
+            "CASE WHEN {c} IS NULL OR trim(CAST({c} AS VARCHAR)) = '' THEN NULL ELSE ({parse}) END",
             c = col_ident,
-            ty = target_type.to_duckdb_sql()
+            parse = parse_expr
         )
     } else {
         format!(
-            "CASE WHEN {c} IS NULL OR trim(CAST({c} AS VARCHAR)) = '' THEN NULL ELSE CAST(trim(CAST({c} AS VARCHAR)) AS {ty}) END",
+            "CASE WHEN {c} IS NULL OR trim(CAST({c} AS VARCHAR)) = '' THEN NULL ELSE COALESCE(({parse}), CAST(trim(CAST({c} AS VARCHAR)) AS {ty})) END",
             c = col_ident,
+            parse = parse_expr,
             ty = target_type.to_duckdb_sql()
         )
     };
@@ -435,6 +533,7 @@ pub fn cast_column_apply(
     if let Some(d) = inner.deltas.get_mut(sheet_id) {
         d.clear_history();
     }
+    inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
 
     Ok(inner.sheets[idx].clone())

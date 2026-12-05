@@ -1,17 +1,24 @@
 import React, { useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
+import { formatError } from "../../types/grid";
 
 export const ConfirmHeavyOpModal: React.FC = () => {
-  const { heavyOpPrompt, setHeavyOpPrompt } = useWorkspaceStore();
+  const heavyOpPrompt = useWorkspaceStore((s) => s.heavyOpPrompt);
+  const setHeavyOpPrompt = useWorkspaceStore((s) => s.setHeavyOpPrompt);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
   const [busy, setBusy] = useState(false);
 
   if (!heavyOpPrompt) return null;
+
+  const extractHandler = heavyOpPrompt.onExtractNewSheet;
 
   const runAction = async (fn: () => Promise<void> | void) => {
     setBusy(true);
     try {
       await fn();
+    } catch (err) {
+      pushToast("error", formatError(err).message);
     } finally {
       setBusy(false);
       setHeavyOpPrompt(null);
@@ -53,9 +60,9 @@ export const ConfirmHeavyOpModal: React.FC = () => {
             取消
           </button>
 
-          {heavyOpPrompt.isActiveViewBlock && heavyOpPrompt.onExtractNewSheet && (
+          {heavyOpPrompt.isActiveViewBlock && extractHandler && (
             <button
-              onClick={() => runAction(heavyOpPrompt.onExtractNewSheet!)}
+              onClick={() => void runAction(extractHandler)}
               disabled={busy}
               className="px-4 h-9 rounded-full text-[13px] font-medium cursor-pointer hover:brightness-105"
               style={{

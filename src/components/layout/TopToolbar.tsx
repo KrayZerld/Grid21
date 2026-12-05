@@ -10,6 +10,7 @@ import {
   FilterX,
   FolderOpen,
   GitMerge,
+  Layers,
   Maximize2,
   Minimize2,
   Minus,
@@ -29,43 +30,55 @@ import {
 import { api } from "../../api/tauri";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError } from "../../types/grid";
+import { importFilesWithFeedback } from "../../utils/importFiles";
 import { Tooltip } from "../common/Tooltip";
 
 export const TopToolbar: React.FC = () => {
-  const {
-    sheets,
-    activeSheetId,
-    selection,
-    upsertSheet,
-    setSheets,
-    setActiveModal,
-    sqlDrawerOpen,
-    setSqlDrawerOpen,
-    resolvedTheme,
-    setThemeMode,
-    showNullBadge,
-    setShowNullBadge,
-    rowHeight,
-    setRowHeight,
-    pushToast,
-    setHeavyOpPrompt,
-  } = useWorkspaceStore();
+  const sheets = useWorkspaceStore((s) => s.sheets);
+  const activeSheetId = useWorkspaceStore((s) => s.activeSheetId);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
+  const sqlDrawerOpen = useWorkspaceStore((s) => s.sqlDrawerOpen);
+  const setSqlDrawerOpen = useWorkspaceStore((s) => s.setSqlDrawerOpen);
+  const resolvedTheme = useWorkspaceStore((s) => s.resolvedTheme);
+  const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
+  const showNullBadge = useWorkspaceStore((s) => s.showNullBadge);
+  const setShowNullBadge = useWorkspaceStore((s) => s.setShowNullBadge);
+  const rowHeight = useWorkspaceStore((s) => s.rowHeight);
+  const setRowHeight = useWorkspaceStore((s) => s.setRowHeight);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
+  const setHeavyOpPrompt = useWorkspaceStore((s) => s.setHeavyOpPrompt);
 
   const [isMaximized, setIsMaximized] = useState(false);
   const activeSheet = sheets.find((s) => s.sheetId === activeSheetId) ?? null;
 
   useEffect(() => {
+    let disposed = false;
     const win = getCurrentWindow();
-    win.isMaximized().then(setIsMaximized).catch(() => {});
+    win
+      .isMaximized()
+      .then((val) => {
+        if (!disposed) setIsMaximized(val);
+      })
+      .catch(() => {});
     let unlisten: (() => void) | null = null;
     win
       .onResized(() => {
-        win.isMaximized().then(setIsMaximized).catch(() => {});
+        if (disposed) return;
+        win
+          .isMaximized()
+          .then((val) => {
+            if (!disposed) setIsMaximized(val);
+          })
+          .catch(() => {});
       })
       .then((fn) => {
-        unlisten = fn;
-      });
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, []);
@@ -83,15 +96,7 @@ export const TopToolbar: React.FC = () => {
       });
       if (!selected) return;
       const paths = Array.isArray(selected) ? selected : [selected];
-      const imported = await api.importFiles(paths);
-      const all = await api.listSheets();
-      setSheets(all, imported[0]?.sheetId ?? activeSheetId);
-      pushToast(
-        "success",
-        `已极速导入 ${imported.length} 张表（共 ${imported
-          .reduce((acc, s) => acc + s.totalRows, 0)
-          .toLocaleString()} 行）`
-      );
+      await importFilesWithFeedback(paths, { fallbackActiveId: activeSheetId });
     } catch (e) {
       pushToast("error", formatError(e).message);
     }
@@ -149,6 +154,7 @@ export const TopToolbar: React.FC = () => {
 
   const handleDeleteSelectedRows = () => {
     if (!activeSheet || activeSheet.visibleRows === 0) return;
+    const selection = useWorkspaceStore.getState().selection;
     const r0 = Math.min(selection.anchorRow, selection.focusRow);
     const r1 = Math.max(selection.anchorRow, selection.focusRow);
     const count = r1 - r0 + 1;
@@ -211,12 +217,12 @@ export const TopToolbar: React.FC = () => {
     setThemeMode(resolvedTheme === "dark" ? "light" : "dark");
   };
 
+  // 统一交由 App.tsx 的 onCloseRequested 守门，避免重复查脏或吞错放行
   const handleCloseWindow = async () => {
-    const dirty = await api.hasUnsavedChanges().catch(() => false);
-    if (dirty) {
-      setActiveModal("closeConfirm");
-    } else {
+    try {
       await getCurrentWindow().close();
+    } catch (e) {
+      pushToast("error", formatError(e).message);
     }
   };
 
@@ -248,23 +254,29 @@ export const TopToolbar: React.FC = () => {
     >
       {/* 左侧品牌图标 + 极简纯图标工具栏 */}
       <div className="flex items-center gap-0.5 min-w-0 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-2 pr-2.5 mr-1 shrink-0">
-          <div
-            className="w-6 h-6 rounded-md flex items-center justify-center shadow-xs"
-            style={{
-              background: "linear-gradient(135deg, #146c43 0%, #259b65 100%)",
-              color: "#ffffff",
-            }}
+        <Tooltip label="关于 Grid21">
+          <button
+            type="button"
+            onClick={() => setActiveModal("about")}
+            className="flex items-center gap-2 px-2 py-1 -ml-1 mr-1.5 rounded-lg hover:bg-[var(--md-surface-container-highest)] active:scale-[0.98] transition-all cursor-pointer shrink-0"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 pointer-events-none" />
-          </div>
-          <span
-            className="font-semibold tracking-tight text-[15px]"
-            style={{ color: "var(--md-on-surface)" }}
-          >
-            Grid21
-          </span>
-        </div>
+            <div
+              className="w-6 h-6 rounded-md flex items-center justify-center shadow-xs"
+              style={{
+                background: "linear-gradient(135deg, #146c43 0%, #259b65 100%)",
+                color: "#ffffff",
+              }}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 pointer-events-none" />
+            </div>
+            <span
+              className="font-semibold tracking-tight text-[15px]"
+              style={{ color: "var(--md-on-surface)" }}
+            >
+              Grid21
+            </span>
+          </button>
+        </Tooltip>
 
         {/* 主操作：唯一实心柔和胶囊 */}
         <Tooltip label="打开文件">
@@ -301,6 +313,16 @@ export const TopToolbar: React.FC = () => {
             className={iconGhostBtn}
           >
             <GitMerge className="w-4 h-4" />
+          </button>
+        </Tooltip>
+
+        <Tooltip label="多表合并">
+          <button
+            onClick={() => setActiveModal("merge")}
+            disabled={sheets.length < 2}
+            className={iconGhostBtn}
+          >
+            <Layers className="w-4 h-4" />
           </button>
         </Tooltip>
 

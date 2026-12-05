@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme {
   --font-sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
@@ -19,6 +20,7 @@
   --md-tertiary: #2e6378;
   --md-tertiary-container: #c3e8f8;
   --md-error: #ba1a1a;
+  --md-on-error: #ffffff;
   --md-error-container: #ffdad6;
   --md-on-error-container: #410002;
 
@@ -65,6 +67,7 @@
   --md-tertiary: #96cce4;
   --md-tertiary-container: #154b60;
   --md-error: #ffb4ab;
+  --md-on-error: #690005;
   --md-error-container: #93000a;
   --md-on-error-container: #ffdad6;
 

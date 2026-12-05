@@ -1,6 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+use duckdb::Connection;
+use uuid::Uuid;
+
 use crate::core::error::{GridError, GridResult};
 use crate::core::types::{
     quote_ident, quote_str, ColumnMeta, ColumnType, FilterKind, FilterSpec, SelectionStats,
@@ -269,23 +272,18 @@ pub fn apply_sort_filter(
     sort_specs: Vec<SortSpec>,
     filter_specs: Vec<FilterSpec>,
 ) -> GridResult<SheetMeta> {
-    let mut inner = ws
-        .inner
-        .lock()
-        .map_err(|e| GridError::Internal(e.to_string()))?;
-
-    WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-
-    let idx = inner
-        .sheets
-        .iter()
-        .position(|s| s.sheet_id == sheet_id)
-        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
-    let meta_clone = inner.sheets[idx].clone();
-    let phys = WorkspaceManager::phys_table_name(sheet_id);
-    let view = WorkspaceManager::view_table_name(sheet_id);
-
     if sort_specs.is_empty() && filter_specs.is_empty() {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+        let idx = inner
+            .sheets
+            .iter()
+            .position(|s| s.sheet_id == sheet_id)
+            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+        let view = WorkspaceManager::view_table_name(sheet_id);
         inner
             .conn
             .execute_batch(&format!("DROP TABLE IF EXISTS {};", quote_ident(&view)))?;
@@ -294,8 +292,31 @@ pub fn apply_sort_filter(
         m.visible_rows = m.total_rows;
         m.sort_specs.clear();
         m.filter_specs.clear();
-        return Ok(m.clone());
+        let out = m.clone();
+        inner.bump_revision(sheet_id);
+        return Ok(out);
     }
+
+    // 1. 短锁内 flush、校验列与修订号并克隆独立连接，避免百万行排序筛选死抱全局锁
+    let (meta_clone, src_rev, work_conn) = {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+        let meta_clone = inner
+            .sheets
+            .iter()
+            .find(|s| s.sheet_id == sheet_id)
+            .cloned()
+            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+        let src_rev = inner.sheet_revision(sheet_id);
+        let conn = inner.conn.try_clone()?;
+        (meta_clone, src_rev, conn)
+    };
+
+    let phys = WorkspaceManager::phys_table_name(sheet_id);
+    let view = WorkspaceManager::view_table_name(sheet_id);
 
     let mut where_parts = Vec::new();
     for f in &filter_specs {
@@ -329,31 +350,65 @@ pub fn apply_sort_filter(
         format!("WHERE {}", where_parts.join(" AND "))
     };
 
-    // 将 ORDER BY 显式置于 row_number() OVER (ORDER BY ...) 内部，彻底杜绝 preserve_insertion_order=false 下的多线程乱序
+    let stage_view = format!("__g21_vstage_{}", &Uuid::new_v4().simple().to_string()[..10]);
+    let mut stage_guard = TempTableGuard::new(&work_conn, stage_view);
+
+    // 2. 无主锁状态下计算排序筛选视图至暂存表（ORDER BY 置于窗口函数内部防乱序）
     let sql = format!(
-        "CREATE OR REPLACE TABLE {view} AS
+        "CREATE TABLE {stage} AS
          SELECT (row_number() OVER (ORDER BY {order_sql}) - 1)::BIGINT AS __vrid, __rid AS orig_rid
          FROM {phys}
          {where_sql};",
-        view = quote_ident(&view),
+        stage = quote_ident(stage_guard.name()),
         order_sql = order_parts.join(", "),
         phys = quote_ident(&phys),
         where_sql = where_sql,
     );
-    inner.conn.execute_batch(&sql)?;
+    work_conn.execute_batch(&sql)?;
 
-    let visible_rows: u64 = inner.conn.query_row(
-        &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(&view)),
+    let visible_rows: u64 = work_conn.query_row(
+        &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(stage_guard.name())),
         [],
         |r| r.get(0),
     )?;
 
+    // 3. 短锁校验修订号并事务原子切换正式视图表
+    let mut inner = ws
+        .inner
+        .lock()
+        .map_err(|e| GridError::Internal(e.to_string()))?;
+    inner.verify_revision(sheet_id, src_rev)?;
+    let idx = inner
+        .sheets
+        .iter()
+        .position(|s| s.sheet_id == sheet_id)
+        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+
+    let tx_res: GridResult<()> = (|| {
+        inner.conn.execute_batch("BEGIN TRANSACTION;")?;
+        inner.conn.execute_batch(&format!(
+            "DROP TABLE IF EXISTS {view};
+             ALTER TABLE {stage} RENAME TO {view};",
+            view = quote_ident(&view),
+            stage = quote_ident(stage_guard.name())
+        ))?;
+        inner.conn.execute_batch("COMMIT;")?;
+        Ok(())
+    })();
+    if let Err(err) = tx_res {
+        let _ = inner.conn.execute_batch("ROLLBACK;");
+        return Err(err);
+    }
+
+    stage_guard.disarm();
     let m = &mut inner.sheets[idx];
     m.has_active_view = true;
     m.visible_rows = visible_rows;
     m.sort_specs = sort_specs;
     m.filter_specs = filter_specs;
-    Ok(m.clone())
+    let out = m.clone();
+    inner.bump_revision(sheet_id);
+    Ok(out)
 }
 
 pub fn clear_view(ws: &WorkspaceManager, sheet_id: &str) -> GridResult<SheetMeta> {
@@ -464,23 +519,27 @@ pub fn get_column_top_values(
     search: Option<&str>,
     limit: usize,
 ) -> GridResult<Vec<TopValueItem>> {
-    let mut inner = ws
-        .inner
-        .lock()
-        .map_err(|e| GridError::Internal(e.to_string()))?;
+    // 短锁内 flush、校验列并克隆独立连接，百万行 GROUP BY 绝不阻塞全局主锁
+    let work_conn = {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
 
-    WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
 
-    let meta = inner
-        .sheets
-        .iter()
-        .find(|s| s.sheet_id == sheet_id)
-        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
-    let _col = meta
-        .columns
-        .iter()
-        .find(|c| c.col_id == col_id)
-        .ok_or_else(|| GridError::ColumnNotFound(col_id.to_string()))?;
+        let meta = inner
+            .sheets
+            .iter()
+            .find(|s| s.sheet_id == sheet_id)
+            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+        let _col = meta
+            .columns
+            .iter()
+            .find(|c| c.col_id == col_id)
+            .ok_or_else(|| GridError::ColumnNotFound(col_id.to_string()))?;
+        inner.conn.try_clone()?
+    };
 
     let phys = WorkspaceManager::phys_table_name(sheet_id);
     let col_ident = quote_ident(col_id);
@@ -507,7 +566,7 @@ pub fn get_column_top_values(
         lim = limit.clamp(1, 500)
     );
 
-    let mut stmt = inner.conn.prepare(&sql)?;
+    let mut stmt = work_conn.prepare(&sql)?;
     let mut rows = stmt.query([])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
@@ -516,6 +575,21 @@ pub fn get_column_top_values(
         out.push(TopValueItem { value, count });
     }
     Ok(out)
+}
+
+fn load_rids_into_temp_table(conn: &Connection, table_name: &str, rids: &[u64]) -> GridResult<()> {
+    conn.execute_batch(&format!(
+        "CREATE OR REPLACE TEMP TABLE {} (__rid BIGINT);",
+        quote_ident(table_name)
+    ))?;
+    let mut appender = conn.appender(table_name)?;
+    for &rid in rids {
+        if let Ok(rid_i64) = i64::try_from(rid) {
+            appender.append_row(duckdb::params![rid_i64])?;
+        }
+    }
+    appender.flush()?;
+    Ok(())
 }
 
 fn is_non_empty_cell(val: &Option<String>, dtype: ColumnType) -> bool {
@@ -656,26 +730,49 @@ pub fn get_selection_stats(
             }
 
             if !cand_rids.is_empty() {
-                // 若存在筛选/排序视图，先过滤出确实落在当前可见选区 [r0, r1] 内的 orig_rid
+                // 若存在筛选/排序视图，先过滤出确实落在当前可见选区 [r0, r1] 内的 orig_rid（超 500 改走临时表 JOIN 防巨型 IN 解析退化）
                 let in_scope_rids: HashSet<u64> = if meta.has_active_view {
                     let view = WorkspaceManager::view_table_name(sheet_id);
-                    let id_list = cand_rids
-                        .iter()
-                        .map(|r| r.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let check_sql = format!(
-                        "SELECT orig_rid::UBIGINT FROM {view} WHERE __vrid BETWEEN {r0} AND {r1} AND orig_rid IN ({ids})",
-                        view = quote_ident(&view),
-                        r0 = r0,
-                        r1 = r1,
-                        ids = id_list
-                    );
-                    let mut st = inner.conn.prepare(&check_sql)?;
-                    let mut rs = st.query([])?;
                     let mut set = HashSet::new();
-                    while let Some(row) = rs.next()? {
-                        set.insert(row.get::<_, u64>(0)?);
+                    if cand_rids.len() > 500 {
+                        let tmp_name = "__g21_stat_cand_rids";
+                        load_rids_into_temp_table(&inner.conn, tmp_name, &cand_rids)?;
+                        let check_sql = format!(
+                            "SELECT v.orig_rid::UBIGINT
+                             FROM {view} v
+                             JOIN {tmp} t ON v.orig_rid = t.__rid
+                             WHERE v.__vrid BETWEEN {r0} AND {r1}",
+                            view = quote_ident(&view),
+                            tmp = quote_ident(tmp_name),
+                            r0 = r0,
+                            r1 = r1,
+                        );
+                        let mut st = inner.conn.prepare(&check_sql)?;
+                        let mut rs = st.query([])?;
+                        while let Some(row) = rs.next()? {
+                            set.insert(row.get::<_, u64>(0)?);
+                        }
+                        let _ = inner
+                            .conn
+                            .execute_batch(&format!("DROP TABLE IF EXISTS {};", quote_ident(tmp_name)));
+                    } else {
+                        let id_list = cand_rids
+                            .iter()
+                            .map(|r| r.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let check_sql = format!(
+                            "SELECT orig_rid::UBIGINT FROM {view} WHERE __vrid BETWEEN {r0} AND {r1} AND orig_rid IN ({ids})",
+                            view = quote_ident(&view),
+                            r0 = r0,
+                            r1 = r1,
+                            ids = id_list
+                        );
+                        let mut st = inner.conn.prepare(&check_sql)?;
+                        let mut rs = st.query([])?;
+                        while let Some(row) = rs.next()? {
+                            set.insert(row.get::<_, u64>(0)?);
+                        }
                     }
                     set
                 } else {
@@ -683,22 +780,37 @@ pub fn get_selection_stats(
                 };
 
                 if !in_scope_rids.is_empty() {
-                    let id_list = in_scope_rids
-                        .iter()
-                        .map(|r| r.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ");
                     let col_selects = selected_cols
                         .iter()
-                        .map(|c| format!("CAST({} AS VARCHAR)", quote_ident(&c.col_id)))
+                        .map(|c| format!("CAST(p.{} AS VARCHAR)", quote_ident(&c.col_id)))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    let old_sql = format!(
-                        "SELECT __rid::UBIGINT, {cols} FROM {phys} WHERE __rid IN ({ids})",
-                        cols = col_selects,
-                        phys = quote_ident(&phys),
-                        ids = id_list
-                    );
+                    let use_tmp_join = in_scope_rids.len() > 500;
+                    let tmp_scope = "__g21_stat_scope_rids";
+                    let old_sql = if use_tmp_join {
+                        let rids_vec: Vec<u64> = in_scope_rids.iter().copied().collect();
+                        load_rids_into_temp_table(&inner.conn, tmp_scope, &rids_vec)?;
+                        format!(
+                            "SELECT p.__rid::UBIGINT, {cols}
+                             FROM {phys} p
+                             JOIN {tmp} t ON p.__rid = t.__rid",
+                            cols = col_selects,
+                            phys = quote_ident(&phys),
+                            tmp = quote_ident(tmp_scope),
+                        )
+                    } else {
+                        let id_list = in_scope_rids
+                            .iter()
+                            .map(|r| r.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!(
+                            "SELECT p.__rid::UBIGINT, {cols} FROM {phys} p WHERE p.__rid IN ({ids})",
+                            cols = col_selects,
+                            phys = quote_ident(&phys),
+                            ids = id_list
+                        )
+                    };
                     let mut st = inner.conn.prepare(&old_sql)?;
                     let mut rs = st.query([])?;
                     while let Some(row) = rs.next()? {
@@ -736,6 +848,14 @@ pub fn get_selection_stats(
                                 }
                             }
                         }
+                    }
+                    drop(rs);
+                    drop(st);
+                    if use_tmp_join {
+                        let _ = inner.conn.execute_batch(&format!(
+                            "DROP TABLE IF EXISTS {};",
+                            quote_ident(tmp_scope)
+                        ));
                     }
                 }
             }

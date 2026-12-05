@@ -85,31 +85,87 @@ fn is_forbidden_keyword(word: &str) -> bool {
 
 fn is_forbidden_function_or_catalog(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    if upper.starts_with("READ_") || upper.starts_with("DUCKDB_") {
+    if upper.starts_with("READ_")
+        || upper.starts_with("DUCKDB_")
+        || upper.starts_with("SNIFF_")
+        || upper.ends_with("_SCAN")
+        || upper.ends_with("_SCAN_AUTO")
+        || upper.ends_with("_METADATA")
+    {
         return true;
     }
     matches!(
         upper.as_str(),
         "GLOB"
-            | "PARQUET_SCAN"
-            | "PARQUET_METADATA"
             | "PARQUET_SCHEMA"
-            | "PARQUET_FILE_METADATA"
-            | "PARQUET_KV_METADATA"
-            | "SNIFF_CSV"
             | "CURRENT_SETTING"
             | "GETENV"
-            | "ICEBERG_SCAN"
-            | "ICEBERG_METADATA"
             | "ICEBERG_SNAPSHOTS"
-            | "DELTA_SCAN"
-            | "SQLITE_SCAN"
             | "SQLITE_ATTACH"
-            | "POSTGRES_SCAN"
-            | "MYSQL_SCAN"
             | "WHICH_SECRET"
             | "PG_CATALOG"
             | "INFORMATION_SCHEMA"
+            | "SQLITE_MASTER"
+            | "SQLITE_TEMP_MASTER"
+    )
+}
+
+fn is_relation_clause_entry(word: &str) -> bool {
+    matches!(
+        word,
+        "FROM" | "JOIN" | "DESCRIBE" | "SUMMARIZE" | "PIVOT" | "UNPIVOT" | "SHOW" | "TABLE"
+    )
+}
+
+fn is_relation_clause_exit(word: &str) -> bool {
+    matches!(
+        word,
+        "WHERE"
+            | "GROUP"
+            | "HAVING"
+            | "ORDER"
+            | "LIMIT"
+            | "OFFSET"
+            | "QUALIFY"
+            | "WINDOW"
+            | "ON"
+            | "USING"
+            | "UNION"
+            | "INTERSECT"
+            | "EXCEPT"
+            | "SELECT"
+            | "VALUES"
+            | "SET"
+            | "INTO"
+            | "FOR"
+            | "IN"
+    )
+}
+
+fn is_relation_modifier_word(word: &str) -> bool {
+    matches!(
+        word,
+        "FROM"
+            | "JOIN"
+            | "DESCRIBE"
+            | "SUMMARIZE"
+            | "PIVOT"
+            | "UNPIVOT"
+            | "SHOW"
+            | "TABLE"
+            | "LATERAL"
+            | "NATURAL"
+            | "INNER"
+            | "LEFT"
+            | "RIGHT"
+            | "FULL"
+            | "OUTER"
+            | "CROSS"
+            | "SEMI"
+            | "ANTI"
+            | "ASOF"
+            | "POSITIONAL"
+            | "AS"
     )
 }
 
@@ -333,6 +389,20 @@ pub fn validate_readonly_sql(raw_sql: &str) -> GridResult<String> {
         )));
     }
 
+    if first_word == "SHOW" {
+        if let Some(SqlToken::Word(next_w)) = tokens.get(1) {
+            if matches!(next_w.as_str(), "ALL" | "TABLES" | "DATABASES") {
+                return Err(GridError::SqlReadOnlyViolation(
+                    "安全限制：禁止使用 SHOW TABLES / SHOW ALL TABLES 枚举系统与内部物理表，请在左侧表列表查看可用表".into(),
+                ));
+            }
+        }
+    }
+
+    let mut paren_depth: i32 = 0;
+    let mut in_relation_source = false;
+    let mut fn_arg_depth: Option<i32> = None;
+
     for (idx, tok) in tokens.iter().enumerate() {
         match tok {
             SqlToken::Word(w) => {
@@ -353,6 +423,13 @@ pub fn validate_readonly_sql(raw_sql: &str) -> GridResult<String> {
                         "禁止直接访问 Grid21 内部系统表".into(),
                     ));
                 }
+                if fn_arg_depth.is_none() {
+                    if is_relation_clause_entry(w) {
+                        in_relation_source = true;
+                    } else if is_relation_clause_exit(w) {
+                        in_relation_source = false;
+                    }
+                }
             }
             SqlToken::QuotedIdent(ident) => {
                 if is_internal_object_name(ident) {
@@ -368,19 +445,46 @@ pub fn validate_readonly_sql(raw_sql: &str) -> GridResult<String> {
                 }
             }
             SqlToken::StringLit => {
-                // 拦截 DuckDB 隐式本地文件扫描语法（如 SELECT * FROM 'C:/a.csv' 或 JOIN 'b.parquet'）
-                if idx > 0 {
-                    if let SqlToken::Word(prev) = &tokens[idx - 1] {
-                        if matches!(prev.as_str(), "FROM" | "JOIN") {
-                            return Err(GridError::SqlReadOnlyViolation(
-                                "安全限制：禁止在 FROM/JOIN 中直接读取本地文件路径，请通过文件导入功能加载数据".into(),
-                            ));
-                        }
+                // 拦截所有表关系源上下文中的隐式本地文件扫描（含 FROM t, 'a.csv' / FROM ('a.csv') / DESCRIBE 'a.csv' / SUMMARIZE 'a.csv'）
+                if in_relation_source && fn_arg_depth.is_none() {
+                    return Err(GridError::SqlReadOnlyViolation(
+                        "安全限制：禁止在查询中直接读取本地文件路径，请通过文件导入功能加载数据"
+                            .into(),
+                    ));
+                }
+            }
+            SqlToken::Symbol('(') => {
+                if in_relation_source && fn_arg_depth.is_none() {
+                    let is_table_fn_call = idx > 0
+                        && matches!(
+                            &tokens[idx - 1],
+                            SqlToken::Word(prev) if !is_relation_modifier_word(prev)
+                        );
+                    if is_table_fn_call {
+                        fn_arg_depth = Some(paren_depth);
                     }
+                }
+                paren_depth += 1;
+            }
+            SqlToken::Symbol(')') => {
+                paren_depth -= 1;
+                if paren_depth < 0 {
+                    return Err(GridError::SqlReadOnlyViolation(
+                        "SQL 语法错误：存在多余的闭合右括号 ')'".into(),
+                    ));
+                }
+                if fn_arg_depth == Some(paren_depth) {
+                    fn_arg_depth = None;
                 }
             }
             SqlToken::Symbol(_) => {}
         }
+    }
+
+    if paren_depth != 0 {
+        return Err(GridError::SqlReadOnlyViolation(
+            "SQL 语法错误：存在未闭合的括号 '('".into(),
+        ));
     }
 
     Ok(trimmed.to_string())

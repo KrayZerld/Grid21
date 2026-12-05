@@ -6,15 +6,13 @@ import { formatError } from "../../types/grid";
 import { Tooltip } from "../common/Tooltip";
 
 export const BottomBar: React.FC = () => {
-  const {
-    sheets,
-    activeSheetId,
-    setActiveSheetId,
-    setSheets,
-    upsertSheet,
-    selectionStats,
-    pushToast,
-  } = useWorkspaceStore();
+  const sheets = useWorkspaceStore((s) => s.sheets);
+  const activeSheetId = useWorkspaceStore((s) => s.activeSheetId);
+  const setActiveSheetId = useWorkspaceStore((s) => s.setActiveSheetId);
+  const setSheets = useWorkspaceStore((s) => s.setSheets);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const selectionStats = useWorkspaceStore((s) => s.selectionStats);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
@@ -24,6 +22,7 @@ export const BottomBar: React.FC = () => {
   const tabsScrollRef = useRef<HTMLDivElement>(null);
   const tabElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const pickerRef = useRef<HTMLDivElement>(null);
+  const scrollTimerRef = useRef<number | null>(null);
 
   const [overflowState, setOverflowState] = useState({
     hasOverflow: false,
@@ -61,9 +60,33 @@ export const BottomBar: React.FC = () => {
     const tabEl = tabElMapRef.current.get(activeSheetId);
     if (tabEl) {
       tabEl.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
-      window.setTimeout(updateOverflow, 180);
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = window.setTimeout(updateOverflow, 180);
     }
+    return () => {
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
   }, [activeSheetId, sheets.length, updateOverflow]);
+
+  // 原生 non-passive wheel 监听：避免 React 被动 onWheel 导致 preventDefault() 静默失效
+  useEffect(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (delta !== 0) {
+        e.preventDefault();
+        el.scrollLeft += delta;
+        updateOverflow();
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [updateOverflow]);
 
   // 点击外部关闭工作表清单浮层
   useEffect(() => {
@@ -81,18 +104,8 @@ export const BottomBar: React.FC = () => {
     const el = tabsScrollRef.current;
     if (!el) return;
     el.scrollBy({ left: delta, behavior: "smooth" });
-    window.setTimeout(updateOverflow, 220);
-  };
-
-  const handleTabsWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    const el = tabsScrollRef.current;
-    if (!el || el.scrollWidth <= el.clientWidth) return;
-    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-    if (delta !== 0) {
-      e.preventDefault();
-      el.scrollLeft += delta;
-      updateOverflow();
-    }
+    if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = window.setTimeout(updateOverflow, 220);
   };
 
   const handleClose = async (e: React.MouseEvent, sheetId: string) => {
@@ -220,7 +233,7 @@ export const BottomBar: React.FC = () => {
                           </span>
                           <button
                             onClick={(e) => handleClose(e, s.sheetId)}
-                            className="w-5 h-5 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-80 hover:!opacity-100 hover:bg-black/15 dark:hover:bg-white/15 cursor-pointer shrink-0"
+                            className="w-5 h-5 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-80 hover:opacity-100! hover:bg-black/15 dark:hover:bg-white/15 cursor-pointer shrink-0"
                             title="关闭"
                           >
                             <X className="w-3 h-3" />
@@ -272,7 +285,6 @@ export const BottomBar: React.FC = () => {
           <div
             ref={tabsScrollRef}
             onScroll={updateOverflow}
-            onWheel={handleTabsWheel}
             className="flex items-center gap-1 h-full overflow-x-auto no-scrollbar"
           >
             {sheets.map((s) => {
@@ -299,7 +311,6 @@ export const BottomBar: React.FC = () => {
                       : "var(--md-on-surface-variant)",
                     fontWeight: active ? 600 : 400,
                   }}
-                  title={`${s.alias} — 双击重命名`}
                 >
                   {active && (
                     <span
@@ -331,8 +342,8 @@ export const BottomBar: React.FC = () => {
                   )}
                   <button
                     onClick={(e) => handleClose(e, s.sheetId)}
-                    className="w-4 h-4 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-80 hover:!opacity-100 hover:bg-black/15 dark:hover:bg-white/15 transition-opacity cursor-pointer"
-                    title="关闭"
+                    aria-label={`关闭 ${s.alias}`}
+                    className="w-4 h-4 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-80 hover:opacity-100! hover:bg-black/15 dark:hover:bg-white/15 transition-opacity cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                   </button>

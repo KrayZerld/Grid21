@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
@@ -22,7 +22,9 @@ struct CsvReadOpts<'a> {
     rejects_table: Option<(&'a str, &'a str)>,
 }
 
-/// 快速读取 CSV 首行（跳过 skip_rows）并提取列名，用于绕过 DuckDB 脆弱的方言嗅探器
+const MAX_HEADER_LINE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// 快速读取 CSV 首行（跳过 skip_rows）并提取列名，带单行 10MB 上限防无换行巨型脏文件 OOM
 fn peek_csv_header_names(
     path: &Path,
     delim: &str,
@@ -34,12 +36,12 @@ fn peek_csv_header_names(
     let mut line = String::new();
     for _ in 0..skip_rows {
         line.clear();
-        if reader.read_line(&mut line)? == 0 {
+        if reader.by_ref().take(MAX_HEADER_LINE_BYTES).read_line(&mut line)? == 0 {
             break;
         }
     }
     line.clear();
-    let n = reader.read_line(&mut line)?;
+    let n = reader.by_ref().take(MAX_HEADER_LINE_BYTES).read_line(&mut line)?;
     if n == 0 {
         return Ok(vec![]);
     }

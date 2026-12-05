@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -209,6 +210,17 @@ where
     let format_lower = cfg.format.to_ascii_lowercase();
     match format_lower.as_str() {
         "parquet" => {
+            // Parquet 列名不可重复，提前校验并报错避免 DuckDB 晦涩错误
+            let mut seen_names = HashSet::new();
+            for (_, f) in &selected_fields {
+                if !seen_names.insert(f.output_name.to_ascii_lowercase()) {
+                    return Err(GridError::InvalidArgument(format!(
+                        "Parquet 导出不支持重复输出列名: \"{}\"",
+                        f.output_name
+                    )));
+                }
+            }
+
             on_progress("export", Some(30.0), "正在使用 DuckDB 多线程写出 Parquet...");
             let select_list = build_projection_sql(&selected_fields, "p", false);
             let query = build_source_query(&meta, cfg.use_active_view, &select_list);
@@ -360,7 +372,7 @@ where
             }
 
             on_progress("export", Some(5.0), "正在以恒定内存模式流式导出 Excel...");
-            let chunk_limit = cfg.xlsx_chunk_rows.clamp(10_000, 1_048_500);
+            let chunk_limit = cfg.xlsx_chunk_rows.clamp(1, 1_048_500);
             let split_files = cfg.xlsx_split_mode.eq_ignore_ascii_case("files");
 
             let varchar_selects = build_projection_sql(&selected_fields, "p", true);
@@ -368,8 +380,33 @@ where
             let mut stmt = work_conn.prepare(&query)?;
             let mut rows = stmt.query([])?;
 
-            let text_format = Format::new().set_num_format("@");
-            let header_format = Format::new().set_bold();
+            let default_format = Format::new().set_font_name("DengXian").set_font_size(11);
+            let text_format = Format::new()
+                .set_font_name("DengXian")
+                .set_font_size(11)
+                .set_num_format("@");
+            let header_format = Format::new()
+                .set_font_name("DengXian")
+                .set_font_size(11)
+                .set_bold();
+            // 为勾选了小数位的数值列缓存对应 Excel 数字格式（如 0.00），确保 Excel 打开保留尾随零
+            let mut decimal_formats: HashMap<i32, Format> = HashMap::new();
+            for (_, field_cfg) in &selected_fields {
+                if let Some(dp) = field_cfg.decimal_places {
+                    let d = dp.clamp(0, 12);
+                    decimal_formats.entry(d).or_insert_with(|| {
+                        let num_fmt = if d == 0 {
+                            "0".to_string()
+                        } else {
+                            format!("0.{}", "0".repeat(d as usize))
+                        };
+                        Format::new()
+                            .set_font_name("DengXian")
+                            .set_font_size(11)
+                            .set_num_format(num_fmt)
+                    });
+                }
+            }
 
             let mut output_files: Vec<PathBuf> = Vec::new();
             let mut exported_rows = 0u64;
@@ -449,18 +486,23 @@ where
                         let Some(text) = val else {
                             if !cfg.null_repr.is_empty() {
                                 worksheet
-                                    .write_string(row_in_sheet, col_u16, &cfg.null_repr)
+                                    .write_string_with_format(
+                                        row_in_sheet,
+                                        col_u16,
+                                        &cfg.null_repr,
+                                        &default_format,
+                                    )
                                     .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                             }
                             continue;
                         };
 
-                        // 强制文本，或超长 BigInt (> 2^53 - 1) 强制以文本写出，防止 Excel/f64 静默截断低位精度
+                        // 强制文本，或超长 BigInt (> 2^53 - 1) 强制以文本写出（使用 unsigned_abs 彻底规避 i64::MIN 溢出 Panic/回绕）
                         let must_write_text = field_cfg.force_text
                             || (col_meta.data_type == ColumnType::BigInt
                                 && text
                                     .parse::<i64>()
-                                    .map(|v| v.abs() > MAX_SAFE_EXCEL_INT)
+                                    .map(|v| v.unsigned_abs() > MAX_SAFE_EXCEL_INT as u64)
                                     .unwrap_or(true));
 
                         if must_write_text {
@@ -475,22 +517,47 @@ where
                         } else if col_meta.data_type.is_numeric() {
                             if let Ok(num) = text.parse::<f64>() {
                                 if num.is_finite() {
+                                    let num_fmt = field_cfg
+                                        .decimal_places
+                                        .map(|dp| dp.clamp(0, 12))
+                                        .and_then(|d| decimal_formats.get(&d))
+                                        .unwrap_or(&default_format);
                                     worksheet
-                                        .write_number(row_in_sheet, col_u16, num)
+                                        .write_number_with_format(
+                                            row_in_sheet,
+                                            col_u16,
+                                            num,
+                                            num_fmt,
+                                        )
                                         .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                                 } else {
                                     worksheet
-                                        .write_string(row_in_sheet, col_u16, &text)
+                                        .write_string_with_format(
+                                            row_in_sheet,
+                                            col_u16,
+                                            &text,
+                                            &default_format,
+                                        )
                                         .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                                 }
                             } else {
                                 worksheet
-                                    .write_string(row_in_sheet, col_u16, &text)
+                                    .write_string_with_format(
+                                        row_in_sheet,
+                                        col_u16,
+                                        &text,
+                                        &default_format,
+                                    )
                                     .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                             }
                         } else {
                             worksheet
-                                .write_string(row_in_sheet, col_u16, &text)
+                                .write_string_with_format(
+                                    row_in_sheet,
+                                    col_u16,
+                                    &text,
+                                    &default_format,
+                                )
                                 .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                         }
                     }

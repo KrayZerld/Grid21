@@ -227,7 +227,8 @@ pub fn read_current_col_range(
     );
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query([])?;
-    let expected = usize::try_from(end_rid - start_rid + 1).unwrap_or(0);
+    let span = end_rid.saturating_sub(start_rid).saturating_add(1);
+    let expected = usize::try_from(span.min(100_000)).unwrap_or(0);
     let mut out = Vec::with_capacity(expected);
     while let Some(r) = rows.next()? {
         let rid: u64 = r.get(0)?;

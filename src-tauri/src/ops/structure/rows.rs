@@ -59,6 +59,7 @@ fn append_rows_locked(
     inner.sheets[idx].total_rows = inner.sheets[idx].total_rows.saturating_add(count);
     inner.sheets[idx].visible_rows = inner.sheets[idx].total_rows;
     inner.sheets[idx].is_dirty = true;
+    inner.bump_revision(sheet_id);
     Ok(inner.sheets[idx].clone())
 }
 
@@ -71,47 +72,50 @@ pub fn append_rows(ws: &WorkspaceManager, sheet_id: &str, count: u64) -> GridRes
     append_rows_locked(&mut inner, sheet_id, count)
 }
 
-/// 删除物理行区间（显式 ORDER BY 保序 + RAII 临时表守卫 + 事务内原子切换，杜绝乱序与删表毁数据）
+/// 删除物理行区间（真正释放主锁的独立连接构建 + 乐观修订号校验 + RAII 临时表守卫 + 事务原子切换）
 pub fn delete_rows(
     ws: &WorkspaceManager,
     sheet_id: &str,
     start_row: u64,
     end_row: u64,
 ) -> GridResult<SheetMeta> {
-    let mut inner = ws
-        .inner
-        .lock()
-        .map_err(|e| GridError::Internal(e.to_string()))?;
-
-    WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-
-    let idx = inner
-        .sheets
-        .iter()
-        .position(|s| s.sheet_id == sheet_id)
-        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
-    WorkspaceManager::ensure_no_active_view(&inner.sheets[idx], "删除行")?;
-
-    if inner.sheets[idx].total_rows == 0 {
-        return Ok(inner.sheets[idx].clone());
-    }
-
     let r0 = start_row.min(end_row);
     let r1 = start_row.max(end_row);
-    if r0 >= inner.sheets[idx].total_rows {
-        return Ok(inner.sheets[idx].clone());
-    }
+
+    // 1. 短锁内 flush、校验、记录修订号并克隆独立连接，立即释放全局主锁
+    let (meta_snapshot, src_rev, work_conn) = {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+
+        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+
+        let idx = inner
+            .sheets
+            .iter()
+            .position(|s| s.sheet_id == sheet_id)
+            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+        WorkspaceManager::ensure_no_active_view(&inner.sheets[idx], "删除行")?;
+
+        if inner.sheets[idx].total_rows == 0 || r0 >= inner.sheets[idx].total_rows {
+            return Ok(inner.sheets[idx].clone());
+        }
+
+        let snap = inner.sheets[idx].clone();
+        let rev = inner.sheet_revision(sheet_id);
+        let conn = inner.conn.try_clone()?;
+        (snap, rev, conn)
+    };
 
     let phys = WorkspaceManager::phys_table_name(sheet_id);
     let tmp = format!("__g21_deltmp_{}", &Uuid::new_v4().simple().to_string()[..10]);
-    let alias = inner.sheets[idx].alias.clone();
-
-    let col_select = if inner.sheets[idx].columns.is_empty() {
+    let col_select = if meta_snapshot.columns.is_empty() {
         String::new()
     } else {
         format!(
             ", {}",
-            inner.sheets[idx]
+            meta_snapshot
                 .columns
                 .iter()
                 .map(|c| quote_ident(&c.col_id))
@@ -120,11 +124,8 @@ pub fn delete_rows(
         )
     };
 
-    // 使用独立连接/RAII 守卫先构建新物理表，确保中途失败原表完好
-    let work_conn = inner.conn.try_clone()?;
+    // 2. 无主锁状态下构建新物理表，显式在 row_number() OVER (ORDER BY __rid ASC) 内部排序杜绝乱序
     let mut tmp_guard = TempTableGuard::new(&work_conn, tmp);
-
-    // 显式在 row_number() OVER (ORDER BY __rid ASC) 内部排序，杜绝 preserve_insertion_order=false 乱序
     work_conn.execute_batch(&format!(
         "CREATE TABLE {tmp} AS
          SELECT (row_number() OVER (ORDER BY __rid ASC) - 1)::BIGINT AS __rid{cols}
@@ -142,6 +143,19 @@ pub fn delete_rows(
         [],
         |r| r.get(0),
     )?;
+
+    // 3. 短锁校验修订号并事务原子切换
+    let mut inner = ws
+        .inner
+        .lock()
+        .map_err(|e| GridError::Internal(e.to_string()))?;
+    inner.verify_revision(sheet_id, src_rev)?;
+    let idx = inner
+        .sheets
+        .iter()
+        .position(|s| s.sheet_id == sheet_id)
+        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+    let alias = inner.sheets[idx].alias.clone();
 
     let mut candidate = inner.sheets[idx].clone();
     candidate.total_rows = total_rows;
@@ -175,6 +189,7 @@ pub fn delete_rows(
         d.pending.clear();
         d.clear_history();
     }
+    inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
 
     Ok(inner.sheets[idx].clone())
@@ -303,22 +318,21 @@ pub fn paste_tsv(
         return Ok(meta);
     }
 
-    // 校验通过后按需末尾补足空行（同锁内原子衔接）
-    if rows_to_append > 0 {
-        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-        append_rows_locked(&mut inner, sheet_id, rows_to_append)?;
-    }
-
-    let updated_meta = inner
-        .sheets
-        .iter()
-        .find(|s| s.sheet_id == sheet_id)
-        .cloned()
-        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
     let phys = WorkspaceManager::phys_table_name(sheet_id);
 
     if validated_edits.len() <= DELTA_PASTE_THRESHOLD {
-        // 小批量：先收集全部旧值，再一次性原子写入 DeltaMap 与 Undo 栈
+        // 小批量：按需补足空行后收集全部旧值，再一次性原子写入 DeltaMap 与 Undo 栈
+        if rows_to_append > 0 {
+            WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+            append_rows_locked(&mut inner, sheet_id, rows_to_append)?;
+        }
+        let updated_meta = inner
+            .sheets
+            .iter()
+            .find(|s| s.sheet_id == sheet_id)
+            .cloned()
+            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+
         let mut staged: HashMap<(u64, String), Option<String>> = HashMap::new();
         let mut changes = Vec::with_capacity(validated_edits.len());
         for (view_row, col_id, new_val) in validated_edits {
@@ -349,27 +363,96 @@ pub fn paste_tsv(
         if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == sheet_id) {
             m.is_dirty = true;
         }
+        inner.bump_revision(sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
     } else {
-        // 5,001 ~ 100,000 格：先 flush 旧 delta，再在单次事务刷盘，失败时原表与旧数据不受污染
+        // 5,001 ~ 100,000 格：将“末尾补空行 + 批量落盘更新”纳入同一 DuckDB 事务，失败整体回滚不残留孤儿空行
         WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-        let delta = inner.deltas.entry(sheet_id.to_string()).or_default();
+
+        let mut by_col: HashMap<String, Vec<(i64, Option<String>)>> = HashMap::new();
         for (rid, col_id, val) in validated_edits {
-            delta.set_override(rid, col_id, val);
+            let rid_i64 = i64::try_from(rid)
+                .map_err(|_| GridError::InvalidArgument(format!("行号 {} 超出 BIGINT 范围", rid)))?;
+            by_col.entry(col_id).or_default().push((rid_i64, val));
         }
-        if let Err(err) = WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id) {
-            // 刷盘失败时清除本次未能落盘的大批量写入，避免残留污染
-            if let Some(d) = inner.deltas.get_mut(sheet_id) {
-                d.pending.clear();
+
+        let col_types: HashMap<&str, &str> = meta
+            .columns
+            .iter()
+            .map(|c| (c.col_id.as_str(), c.data_type.to_duckdb_sql()))
+            .collect();
+
+        let tx_res: GridResult<()> = (|| {
+            inner.conn.execute_batch("BEGIN TRANSACTION;")?;
+            if rows_to_append > 0 {
+                let null_cols = if meta.columns.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        ", {}",
+                        meta.columns
+                            .iter()
+                            .map(|c| format!("NULL::{}", c.data_type.to_duckdb_sql()))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                inner.conn.execute_batch(&format!(
+                    "INSERT INTO {phys}
+                     SELECT (i + {start})::BIGINT{nulls}
+                     FROM range({cnt}) t(i);",
+                    phys = quote_ident(&phys),
+                    start = meta.total_rows,
+                    nulls = null_cols,
+                    cnt = rows_to_append
+                ))?;
             }
+
+            for (col_id, rows) in &by_col {
+                let dtype = col_types
+                    .get(col_id.as_str())
+                    .copied()
+                    .ok_or_else(|| GridError::ColumnNotFound(col_id.clone()))?;
+                inner.conn.execute_batch(
+                    "CREATE OR REPLACE TEMP TABLE __g21_paste_stage (__rid BIGINT, val VARCHAR);",
+                )?;
+                {
+                    let mut appender = inner.conn.appender("__g21_paste_stage")?;
+                    for (rid, val) in rows {
+                        appender.append_row(duckdb::params![rid, val.as_deref()])?;
+                    }
+                    appender.flush()?;
+                }
+                inner.conn.execute_batch(&format!(
+                    "UPDATE {tbl} AS t
+                     SET {col} = CAST(d.val AS {dtype})
+                     FROM __g21_paste_stage AS d
+                     WHERE t.__rid = d.__rid;
+                     DROP TABLE IF EXISTS __g21_paste_stage;",
+                    tbl = quote_ident(&phys),
+                    col = quote_ident(col_id),
+                    dtype = dtype
+                ))?;
+            }
+
+            inner.conn.execute_batch("COMMIT;")?;
+            Ok(())
+        })();
+
+        if let Err(err) = tx_res {
+            let _ = inner.conn.execute_batch("ROLLBACK;");
             return Err(err);
         }
+
         if let Some(d) = inner.deltas.get_mut(sheet_id) {
             d.clear_history();
         }
         if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == sheet_id) {
+            m.total_rows = m.total_rows.saturating_add(rows_to_append);
+            m.visible_rows = m.total_rows;
             m.is_dirty = true;
         }
+        inner.bump_revision(sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
     }
 

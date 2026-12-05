@@ -8,10 +8,21 @@ import {
   type ReloadPreviewResponse,
 } from "../../types/grid";
 
+const STANDARD_ENCODINGS = [
+  { value: "utf8", label: "UTF-8" },
+  { value: "utf8-bom", label: "UTF-8 BOM" },
+  { value: "gb18030", label: "GB18030 / GBK" },
+  { value: "utf16le", label: "UTF-16 LE" },
+  { value: "utf16be", label: "UTF-16 BE" },
+];
+
 export const ReloadImportModal: React.FC = () => {
-  const { sheets, activeSheetId, setActiveModal, upsertSheet, pushToast } =
-    useWorkspaceStore();
-  const sheet = sheets.find((s) => s.sheetId === activeSheetId);
+  const sheet = useWorkspaceStore((s) =>
+    s.sheets.find((item) => item.sheetId === s.activeSheetId)
+  );
+  const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
   const [spec, setSpec] = useState<ImportSpec | null>(sheet?.importSpec ?? null);
   const [preview, setPreview] = useState<ReloadPreviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -24,7 +35,9 @@ export const ReloadImportModal: React.FC = () => {
       .then((res) => {
         if (alive) setPreview(res);
       })
-      .catch((e) => pushToast("error", formatError(e).message));
+      .catch((e) => {
+        if (alive) pushToast("error", formatError(e).message);
+      });
     return () => {
       alive = false;
     };
@@ -32,10 +45,18 @@ export const ReloadImportModal: React.FC = () => {
 
   if (!sheet || !spec) return null;
 
+  const encodingOptions = STANDARD_ENCODINGS.some((opt) => opt.value === spec.encoding)
+    ? STANDARD_ENCODINGS
+    : [...STANDARD_ENCODINGS, { value: spec.encoding, label: `${spec.encoding} (自动探测)` }];
+
   const handleReload = async () => {
     setLoading(true);
     try {
-      const updated = await api.reloadSheet(sheet.sheetId, spec);
+      const normalizedSpec: ImportSpec = {
+        ...spec,
+        skipRows: Math.max(0, Math.floor(spec.skipRows || 0)),
+      };
+      const updated = await api.reloadSheet(sheet.sheetId, normalizedSpec);
       upsertSheet(updated, true);
       pushToast("success", `已按新参数重新加载「${updated.alias}」`);
       for (const w of updated.importWarnings ?? []) {
@@ -72,73 +93,80 @@ export const ReloadImportModal: React.FC = () => {
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto text-[13px]">
-          <div className="grid grid-cols-4 gap-3">
-            {spec.format === "csv" && (
-              <>
-                <label className="space-y-1.5">
-                  <div className="font-medium opacity-85">字符编码</div>
-                  <select
-                    value={spec.encoding}
-                    onChange={(e) => setSpec({ ...spec, encoding: e.target.value })}
-                    className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
-                  >
-                    <option value="utf8">UTF-8</option>
-                    <option value="utf8-bom">UTF-8 BOM</option>
-                    <option value="gb18030">GB18030 / GBK</option>
-                    <option value="utf16le">UTF-16 LE</option>
-                  </select>
-                </label>
-
-                <label className="space-y-1.5">
-                  <div className="font-medium opacity-85">分隔符</div>
-                  <select
-                    value={spec.delimiter}
-                    onChange={(e) => setSpec({ ...spec, delimiter: e.target.value })}
-                    className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
-                  >
-                    <option value=",">逗号 (,)</option>
-                    <option value={"\t"}>制表符 (\t)</option>
-                    <option value=";">分号 (;)</option>
-                    <option value="|">竖线 (|)</option>
-                  </select>
-                </label>
-              </>
-            )}
-
-            <label className="space-y-1.5">
-              <div className="font-medium opacity-85">跳过前 N 行</div>
-              <input
-                type="number"
-                min={0}
-                value={spec.skipRows}
-                onChange={(e) =>
-                  setSpec({ ...spec, skipRows: Math.max(0, Number(e.target.value) || 0) })
-                }
-                className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
-              />
-            </label>
-
-            <div className="flex flex-col justify-end gap-2 pb-1">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={spec.hasHeader}
-                  onChange={(e) => setSpec({ ...spec, hasHeader: e.target.checked })}
-                />
-                <span>首行作为表头</span>
-              </label>
+          {spec.format !== "parquet" && (
+            <div className="grid grid-cols-4 gap-3">
               {spec.format === "csv" && (
+                <>
+                  <label className="space-y-1.5">
+                    <div className="font-medium opacity-85">字符编码</div>
+                    <select
+                      value={spec.encoding}
+                      onChange={(e) => setSpec({ ...spec, encoding: e.target.value })}
+                      className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                    >
+                      {encodingOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1.5">
+                    <div className="font-medium opacity-85">分隔符</div>
+                    <select
+                      value={spec.delimiter}
+                      onChange={(e) => setSpec({ ...spec, delimiter: e.target.value })}
+                      className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                    >
+                      <option value=",">逗号 (,)</option>
+                      <option value={"\t"}>制表符 (\t)</option>
+                      <option value=";">分号 (;)</option>
+                      <option value="|">竖线 (|)</option>
+                    </select>
+                  </label>
+                </>
+              )}
+
+              <label className="space-y-1.5">
+                <div className="font-medium opacity-85">跳过前 N 行</div>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={spec.skipRows}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    const nextSkip =
+                      Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+                    setSpec({ ...spec, skipRows: nextSkip });
+                  }}
+                  className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                />
+              </label>
+
+              <div className="flex flex-col justify-end gap-2 pb-1">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={spec.ignoreErrors}
-                    onChange={(e) => setSpec({ ...spec, ignoreErrors: e.target.checked })}
+                    checked={spec.hasHeader}
+                    onChange={(e) => setSpec({ ...spec, hasHeader: e.target.checked })}
                   />
-                  <span>忽略脏行错误</span>
+                  <span>首行作为表头</span>
                 </label>
-              )}
+                {spec.format === "csv" && (
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={spec.ignoreErrors}
+                      onChange={(e) => setSpec({ ...spec, ignoreErrors: e.target.checked })}
+                    />
+                    <span>忽略脏行错误</span>
+                  </label>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="space-y-1.5">
             <div className="font-medium opacity-85">解析预览</div>
@@ -149,7 +177,7 @@ export const ReloadImportModal: React.FC = () => {
                 borderColor: "var(--grid-line)",
               }}
             >
-              <table className="w-full text-left border-collapse font-mono text-xs">
+              <table className="w-full text-left border-collapse font-mono text-xs select-text">
                 <thead>
                   <tr
                     className="border-b sticky top-0"

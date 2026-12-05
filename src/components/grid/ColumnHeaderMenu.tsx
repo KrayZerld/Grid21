@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowDownAZ,
   ArrowUpAZ,
@@ -49,8 +49,19 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
   y,
   onClose,
 }) => {
-  const { upsertSheet, pushToast, setHeavyOpPrompt } = useWorkspaceStore();
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
+  const setHeavyOpPrompt = useWorkspaceStore((s) => s.setHeavyOpPrompt);
   const [tab, setTab] = useState<"filter" | "type" | "manage">("filter");
+  const castSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Filter state
   const [search, setSearch] = useState("");
@@ -85,18 +96,24 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
   useEffect(() => {
     if (tab !== "filter") return;
     let alive = true;
-    setLoadingVals(true);
-    api
-      .getColumnTopValues(sheet.sheetId, column.colId, search || undefined, 80)
-      .then((list) => {
-        if (alive) setTopValues(list);
-      })
-      .catch((e) => pushToast("error", formatError(e).message))
-      .finally(() => {
-        if (alive) setLoadingVals(false);
-      });
+    const delayMs = search ? 250 : 0;
+    const timer = window.setTimeout(() => {
+      setLoadingVals(true);
+      api
+        .getColumnTopValues(sheet.sheetId, column.colId, search || undefined, 80)
+        .then((list) => {
+          if (alive) setTopValues(list);
+        })
+        .catch((e) => {
+          if (alive) pushToast("error", formatError(e).message);
+        })
+        .finally(() => {
+          if (alive) setLoadingVals(false);
+        });
+    }, delayMs);
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
   }, [tab, sheet.sheetId, column.colId, search, pushToast]);
 
@@ -153,17 +170,27 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
   };
 
   const handlePreviewCast = async (ty: ColumnType) => {
+    const seq = ++castSeqRef.current;
     setTargetType(ty);
     setCastPreview(null);
-    if (ty === column.dataType) return;
+    if (ty === column.dataType) {
+      setLoadingCast(false);
+      return;
+    }
     setLoadingCast(true);
     try {
       const res = await api.castColumnPreview(sheet.sheetId, column.colId, ty);
-      setCastPreview(res);
+      if (mountedRef.current && seq === castSeqRef.current) {
+        setCastPreview(res);
+      }
     } catch (e) {
-      pushToast("error", formatError(e).message);
+      if (mountedRef.current && seq === castSeqRef.current) {
+        pushToast("error", formatError(e).message);
+      }
     } finally {
-      setLoadingCast(false);
+      if (mountedRef.current && seq === castSeqRef.current) {
+        setLoadingCast(false);
+      }
     }
   };
 
@@ -176,8 +203,8 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
         castPreview && castPreview.invalidCount > 0
           ? `检测到 ${castPreview.invalidCount.toLocaleString()} 行无法解析的值将${
               nullifyInvalid ? "被置为空(NULL)" : "阻止转换"
-            }。列类型转换属于百万行级批量操作，执行后不可撤销，是否继续？`
-          : "列类型转换属于百万行级批量操作，执行后不可撤销，是否继续？",
+            }。列类型转换执行后不可撤销`
+          : "列类型转换执行后不可撤销",
       onConfirm: async () => {
         try {
           const updated = await api.castColumnApply(
@@ -419,14 +446,15 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                   {loadingVals ? (
                     <div className="py-3 text-center opacity-60">正在聚合 Top 值...</div>
                   ) : (
-                    topValues.map((item, idx) => {
+                    topValues.map((item) => {
                       const isNullItem = item.value === null;
+                      const itemKey = isNullItem ? "__NULL__" : `v:${item.value}`;
                       const checked = isNullItem
                         ? includeNull
                         : selectedVals.has(item.value as string);
                       return (
                         <label
-                          key={idx}
+                          key={itemKey}
                           className="flex items-center justify-between gap-2 px-1.5 py-1 rounded hover:opacity-90 cursor-pointer"
                           style={{
                             backgroundColor: checked
@@ -472,7 +500,7 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                       color: "var(--md-on-primary)",
                     }}
                   >
-                    按勾选筛选 ({selectedVals.size})
+                    按勾选筛选 ({selectedVals.size + (includeNull ? 1 : 0)})
                   </button>
                   <button
                     onClick={() => applyFilter("clear")}
@@ -536,7 +564,7 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                     <strong>{castPreview.invalidCount.toLocaleString()}</strong>
                   </div>
                   {castPreview.invalidSamples.length > 0 && (
-                    <div className="truncate">
+                    <div className="truncate select-text">
                       样本：{castPreview.invalidSamples.join(" / ")}
                     </div>
                   )}

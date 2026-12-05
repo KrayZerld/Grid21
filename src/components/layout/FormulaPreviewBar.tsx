@@ -13,19 +13,17 @@ interface EditingTarget {
 }
 
 export const FormulaPreviewBar: React.FC = () => {
-  const {
-    sheets,
-    activeSheetId,
-    selection,
-    activeCellValue,
-    activeCellIsNull,
-    lastFormulaHint,
-    setLastFormulaHint,
-    upsertSheet,
-    pushToast,
-  } = useWorkspaceStore();
-
-  const activeSheet = sheets.find((s) => s.sheetId === activeSheetId);
+  const activeSheet = useWorkspaceStore((s) =>
+    s.sheets.find((item) => item.sheetId === s.activeSheetId)
+  );
+  const activeSheetId = useWorkspaceStore((s) => s.activeSheetId);
+  const selection = useWorkspaceStore((s) => s.selection);
+  const activeCellValue = useWorkspaceStore((s) => s.activeCellValue);
+  const activeCellIsNull = useWorkspaceStore((s) => s.activeCellIsNull);
+  const lastFormulaHint = useWorkspaceStore((s) => s.lastFormulaHint);
+  const setLastFormulaHint = useWorkspaceStore((s) => s.setLastFormulaHint);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
   const [draft, setDraft] = useState(activeCellValue);
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);

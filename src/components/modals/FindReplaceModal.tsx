@@ -1,21 +1,20 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { api } from "../../api/tauri";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError, type FindMatch } from "../../types/grid";
 
 export const FindReplaceModal: React.FC = () => {
-  const {
-    sheets,
-    activeSheetId,
-    setActiveModal,
-    upsertSheet,
-    requestScrollTo,
-    pushToast,
-    setHeavyOpPrompt,
-  } = useWorkspaceStore();
+  const activeSheetId = useWorkspaceStore((s) => s.activeSheetId);
+  const sheet = useWorkspaceStore((s) =>
+    s.sheets.find((item) => item.sheetId === s.activeSheetId)
+  );
+  const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const requestScrollTo = useWorkspaceStore((s) => s.requestScrollTo);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
+  const setHeavyOpPrompt = useWorkspaceStore((s) => s.setHeavyOpPrompt);
 
-  const sheet = sheets.find((s) => s.sheetId === activeSheetId);
   const [query, setQuery] = useState("");
   const [replaceText, setReplaceText] = useState("");
   const [colId, setColId] = useState<string>("");
@@ -23,6 +22,21 @@ export const FindReplaceModal: React.FC = () => {
   const [matches, setMatches] = useState<FindMatch[]>([]);
   const [cursor, setCursor] = useState(0);
   const [busy, setBusy] = useState(false);
+
+  // 切换工作表时清空旧表匹配结果与列筛选，防止跳转到错误坐标
+  useEffect(() => {
+    setMatches([]);
+    setCursor(0);
+    setColId("");
+  }, [activeSheetId]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActiveModal(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [setActiveModal]);
 
   if (!sheet) return null;
 

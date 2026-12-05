@@ -1,6 +1,6 @@
 [package]
 name = "grid21"
-version = "1.0.6"
+version = "0.2.0"
 description = "Grid21 — High-Performance 5M-Row Desktop Spreadsheet & Data Workbench"
 authors = ["Kray7erld"]
 license = "Apache-2.0"
@@ -16,9 +16,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-
-[features]
-custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
 tauri = { version = "2", features = [] }

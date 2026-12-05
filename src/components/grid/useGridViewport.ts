@@ -10,31 +10,75 @@ import {
 } from "../../utils/scrollMath";
 import { HEADER_HEIGHT } from "./gridRenderer";
 
-const BUFFER_ROWS = 40;
+const BUFFER_ROWS = 120;
+const PREFETCH_MARGIN_ROWS = 50;
 const BUFFER_COLS = 6;
+const MAX_CACHED_ROWS = 2400;
+
+interface CachedRow {
+  cells: (string | null)[];
+  deltas: boolean[];
+}
+
+interface RowCacheState {
+  sheetId: string;
+  key: string;
+  startCol: number;
+  colCount: number;
+  rows: Map<number, CachedRow>;
+}
+
+interface FetchTarget {
+  rowStart: number;
+  visColStart: number;
+  visColEnd: number;
+}
+
+export interface CellDisplay {
+  value: string | null;
+  isDelta: boolean;
+  loaded: boolean;
+}
 
 export function useGridViewport(
   sheet: SheetMeta,
   containerRef: React.RefObject<HTMLDivElement | null>
 ) {
-  const {
-    selection,
-    setActiveCellValue,
-    setSelectionStats,
-    rowHeight,
-    gridVersion,
-    pushToast,
-    scrollRequest,
-  } = useWorkspaceStore();
+  const selection = useWorkspaceStore((s) => s.selection);
+  const setActiveCellValue = useWorkspaceStore((s) => s.setActiveCellValue);
+  const setSelectionStats = useWorkspaceStore((s) => s.setSelectionStats);
+  const rowHeight = useWorkspaceStore((s) => s.rowHeight);
+  const gridVersion = useWorkspaceStore((s) => s.gridVersion);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
+  const scrollRequest = useWorkspaceStore((s) => s.scrollRequest);
 
   const [size, setSize] = useState({ width: 900, height: 500 });
   const [topRow, setTopRow] = useState(0);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewport, setViewport] = useState<ViewportResponse | null>(null);
+  const [cacheRevision, setCacheRevision] = useState(0);
 
-  const requestSeqRef = useRef(0);
+  const cacheRef = useRef<RowCacheState>({
+    sheetId: "",
+    key: "",
+    startCol: 0,
+    colCount: 0,
+    rows: new Map(),
+  });
+  const epochRef = useRef(0);
+  const inFlightRef = useRef<{
+    startRow: number;
+    endRow: number;
+    startCol: number;
+    endCol: number;
+  } | null>(null);
+  const pendingTargetRef = useRef<FetchTarget | null>(null);
+  const topRowRef = useRef(0);
+  topRowRef.current = topRow;
+  const scrollLeftRef = useRef(0);
+  scrollLeftRef.current = scrollLeft;
+
   const statsSeqRef = useRef(0);
-  const fetchTimerRef = useRef<number | null>(null);
   const statsTimerRef = useRef<number | null>(null);
 
   const rowHeaderWidth = useMemo(
@@ -88,109 +132,248 @@ export function useGridViewport(
     return () => ro.disconnect();
   }, [containerRef]);
 
+  const layoutSnapshotRef = useRef({
+    maxTopRow,
+    visibleRowCapacity,
+    colOffsets,
+    columns: sheet.columns,
+    scrollLeft,
+    dataViewportWidth,
+    maxScrollLeft,
+    firstVisCol,
+    lastVisCol,
+  });
+  layoutSnapshotRef.current = {
+    maxTopRow,
+    visibleRowCapacity,
+    colOffsets,
+    columns: sheet.columns,
+    scrollLeft,
+    dataViewportWidth,
+    maxScrollLeft,
+    firstVisCol,
+    lastVisCol,
+  };
+
   // 响应外部滚动定位请求（查找匹配跳转）
   useEffect(() => {
     if (!scrollRequest) return;
+    const snap = layoutSnapshotRef.current;
     const targetTop = Math.max(
       0,
-      Math.min(maxTopRow, scrollRequest.row - Math.floor(visibleRowCapacity / 3))
+      Math.min(snap.maxTopRow, scrollRequest.row - Math.floor(snap.visibleRowCapacity / 3))
     );
     setTopRow(targetTop);
-    const targetX = colOffsets[scrollRequest.col] ?? 0;
-    const colW = sheet.columns[scrollRequest.col]?.width ?? 140;
-    if (targetX < scrollLeft || targetX + colW > scrollLeft + dataViewportWidth) {
-      setScrollLeft(Math.max(0, Math.min(maxScrollLeft, targetX - 40)));
+    const targetX = snap.colOffsets[scrollRequest.col] ?? 0;
+    const colW = snap.columns[scrollRequest.col]?.width ?? 140;
+    if (
+      targetX < snap.scrollLeft ||
+      targetX + colW > snap.scrollLeft + snap.dataViewportWidth
+    ) {
+      setScrollLeft(Math.max(0, Math.min(snap.maxScrollLeft, targetX - 40)));
     }
   }, [scrollRequest]);
 
-  // 行+列双维度虚拟切片拉取（避免宽表每次滚动拉取全部列）
-  const fetchViewport = useCallback(
+  const dataKey = `${sheet.sheetId}:${gridVersion}:${sheet.visibleRows}:${sheet.columns.length}`;
+
+  const isRangeCached = useCallback(
+    (startRow: number, endRow: number, visColStart: number, visColEnd: number): boolean => {
+      const cache = cacheRef.current;
+      if (cache.key !== dataKey || cache.colCount <= 0) return false;
+      if (visColStart < cache.startCol || visColEnd >= cache.startCol + cache.colCount) {
+        return false;
+      }
+      const clampedStart = Math.max(0, startRow);
+      const clampedEnd = Math.min(sheet.visibleRows - 1, endRow);
+      for (let r = clampedStart; r <= clampedEnd; r++) {
+        if (!cache.rows.has(r)) return false;
+      }
+      return true;
+    },
+    [dataKey, sheet.visibleRows]
+  );
+
+  const pruneCache = useCallback((anchorRow: number) => {
+    const rows = cacheRef.current.rows;
+    if (rows.size <= MAX_CACHED_ROWS) return;
+    const keys = Array.from(rows.keys());
+    keys.sort((a, b) => Math.abs(b - anchorRow) - Math.abs(a - anchorRow));
+    const dropCount = rows.size - MAX_CACHED_ROWS;
+    for (let i = 0; i < dropCount; i++) {
+      rows.delete(keys[i]);
+    }
+  }, []);
+
+  // 行+列双维度预取缓存：同版本响应始终合并进缓存，避免连续滚轮时丢包造成屏闪
+  const triggerFetch = useCallback(
     (rowStart: number, visColStart: number, visColEnd: number, force = false) => {
       if (sheet.visibleRows === 0 || sheet.columns.length === 0) {
+        cacheRef.current = {
+          sheetId: sheet.sheetId,
+          key: dataKey,
+          startCol: 0,
+          colCount: 0,
+          rows: new Map(),
+        };
+        inFlightRef.current = null;
+        pendingTargetRef.current = null;
         setViewport(null);
+        setCacheRevision((v) => v + 1);
         return;
       }
 
-      const cachedCols = viewport?.cells[0]?.length ?? 0;
-      const rowCovered =
-        viewport &&
-        viewport.sheetId === sheet.sheetId &&
-        rowStart >= viewport.startRow &&
-        rowStart + visibleRowCapacity <= viewport.startRow + viewport.cells.length;
-      const colCovered =
-        viewport &&
-        viewport.sheetId === sheet.sheetId &&
-        cachedCols > 0 &&
-        visColStart >= viewport.startCol &&
-        visColEnd < viewport.startCol + cachedCols;
+      const prefetchStart = Math.max(0, rowStart - PREFETCH_MARGIN_ROWS);
+      const prefetchEnd = Math.min(
+        sheet.visibleRows - 1,
+        rowStart + visibleRowCapacity + PREFETCH_MARGIN_ROWS
+      );
 
-      if (!force && rowCovered && colCovered) {
+      if (!force && isRangeCached(prefetchStart, prefetchEnd, visColStart, visColEnd)) {
+        return;
+      }
+
+      // 若已有在途请求覆盖当前可视区，记录待补取目标等待其完成即可，避免重复风暴
+      const inFlight = inFlightRef.current;
+      if (!force && inFlight) {
+        const coversPrefetch =
+          inFlight.startRow <= prefetchStart &&
+          inFlight.endRow >= prefetchEnd &&
+          inFlight.startCol <= visColStart &&
+          inFlight.endCol >= visColEnd;
+        if (!coversPrefetch) {
+          pendingTargetRef.current = { rowStart, visColStart, visColEnd };
+        }
         return;
       }
 
       const fetchStartRow = Math.max(0, rowStart - BUFFER_ROWS);
       const fetchRowCount = visibleRowCapacity + BUFFER_ROWS * 2;
+      const fetchEndRow = Math.min(sheet.visibleRows - 1, fetchStartRow + fetchRowCount - 1);
       const fetchStartCol = Math.max(0, visColStart - BUFFER_COLS);
       const fetchEndCol = Math.min(sheet.columns.length - 1, visColEnd + BUFFER_COLS);
       const fetchColCount = Math.max(1, fetchEndCol - fetchStartCol + 1);
-      const seq = ++requestSeqRef.current;
+
+      const epoch = epochRef.current;
+      const expectedKey = dataKey;
+      inFlightRef.current = {
+        startRow: fetchStartRow,
+        endRow: fetchEndRow,
+        startCol: fetchStartCol,
+        endCol: fetchEndCol,
+      };
+      pendingTargetRef.current = null;
 
       api
         .getViewport(sheet.sheetId, fetchStartRow, fetchRowCount, fetchStartCol, fetchColCount)
         .then((res) => {
-          if (seq === requestSeqRef.current) {
-            setViewport(res);
+          if (epoch !== epochRef.current) return;
+          inFlightRef.current = null;
+
+          const resColCount = res.cells[0]?.length ?? fetchColCount;
+          const cache = cacheRef.current;
+          const sameColWindow =
+            cache.key === expectedKey &&
+            cache.startCol === res.startCol &&
+            cache.colCount === resColCount;
+
+          if (!sameColWindow) {
+            cache.sheetId = res.sheetId;
+            cache.key = expectedKey;
+            cache.startCol = res.startCol;
+            cache.colCount = resColCount;
+            cache.rows = new Map();
+          }
+
+          for (let i = 0; i < res.cells.length; i++) {
+            cache.rows.set(res.startRow + i, {
+              cells: res.cells[i],
+              deltas: res.deltaFlags[i] ?? [],
+            });
+          }
+          pruneCache(topRowRef.current);
+          setViewport(res);
+          setCacheRevision((v) => v + 1);
+
+          const nextTarget = pendingTargetRef.current;
+          pendingTargetRef.current = null;
+          if (nextTarget) {
+            triggerFetch(nextTarget.rowStart, nextTarget.visColStart, nextTarget.visColEnd, false);
           }
         })
         .catch((e) => {
-          if (seq === requestSeqRef.current) {
-            pushToast("error", formatError(e).message);
-          }
+          if (epoch !== epochRef.current) return;
+          inFlightRef.current = null;
+          pendingTargetRef.current = null;
+          pushToast("error", formatError(e).message);
         });
     },
-    [sheet.sheetId, sheet.visibleRows, sheet.columns.length, visibleRowCapacity, viewport, pushToast]
+    [
+      sheet.sheetId,
+      sheet.visibleRows,
+      sheet.columns.length,
+      visibleRowCapacity,
+      dataKey,
+      isRangeCached,
+      pruneCache,
+      pushToast,
+    ]
   );
 
-  useEffect(() => {
-    fetchViewport(topRow, firstVisCol, lastVisCol, true);
-  }, [sheet.sheetId, gridVersion, sheet.visibleRows, sheet.columns.length]);
+  const triggerFetchRef = useRef(triggerFetch);
+  triggerFetchRef.current = triggerFetch;
 
+  // 切换 Sheet 时立即清空旧表缓存；同表数据更新时保留旧帧直至新响应到达，避免闪白
   useEffect(() => {
-    if (fetchTimerRef.current) window.cancelAnimationFrame(fetchTimerRef.current);
-    fetchTimerRef.current = window.requestAnimationFrame(() => {
-      fetchViewport(topRow, firstVisCol, lastVisCol, false);
-    });
-    return () => {
-      if (fetchTimerRef.current) window.cancelAnimationFrame(fetchTimerRef.current);
-    };
-  }, [topRow, firstVisCol, lastVisCol, fetchViewport]);
+    epochRef.current += 1;
+    inFlightRef.current = null;
+    pendingTargetRef.current = null;
+    if (cacheRef.current.sheetId !== sheet.sheetId) {
+      cacheRef.current = {
+        sheetId: sheet.sheetId,
+        key: "",
+        startCol: 0,
+        colCount: 0,
+        rows: new Map(),
+      };
+    }
+    const snap = layoutSnapshotRef.current;
+    triggerFetchRef.current(topRowRef.current, snap.firstVisCol, snap.lastVisCol, true);
+  }, [dataKey, sheet.sheetId]);
+
+  // 滚动时立即检查预取边界，不再使用会饿死请求的 cancelAnimationFrame 防抖
+  useEffect(() => {
+    triggerFetch(topRow, firstVisCol, lastVisCol, false);
+  }, [topRow, firstVisCol, lastVisCol, triggerFetch]);
 
   const getCellDisplay = useCallback(
-    (row: number, col: number): { value: string | null; isDelta: boolean } => {
-      if (!viewport || viewport.sheetId !== sheet.sheetId) {
-        return { value: null, isDelta: false };
+    (row: number, col: number): CellDisplay => {
+      const cache = cacheRef.current;
+      if (cache.sheetId !== sheet.sheetId || cache.colCount <= 0) {
+        return { value: null, isDelta: false, loaded: false };
       }
-      const localRow = row - viewport.startRow;
-      const localCol = col - viewport.startCol;
-      if (localRow < 0 || localRow >= viewport.cells.length || localCol < 0) {
-        return { value: null, isDelta: false };
+      const localCol = col - cache.startCol;
+      if (localCol < 0 || localCol >= cache.colCount) {
+        return { value: null, isDelta: false, loaded: false };
       }
-      const rowData = viewport.cells[localRow];
-      const deltaRow = viewport.deltaFlags[localRow];
-      if (!rowData || localCol >= rowData.length) {
-        return { value: null, isDelta: false };
+      const rowEntry = cache.rows.get(row);
+      if (!rowEntry || localCol >= rowEntry.cells.length) {
+        return { value: null, isDelta: false, loaded: false };
       }
       return {
-        value: rowData[localCol] ?? null,
-        isDelta: deltaRow?.[localCol] ?? false,
+        value: rowEntry.cells[localCol] ?? null,
+        isDelta: rowEntry.deltas[localCol] ?? false,
+        loaded: true,
       };
     },
-    [viewport, sheet.sheetId]
+    // cacheRevision 确保每次缓存合并后重算回调引用，驱动 Canvas 重绘
+    [sheet.sheetId, dataKey, cacheRevision]
   );
 
   useEffect(() => {
-    const { value } = getCellDisplay(selection.focusRow, selection.focusCol);
-    setActiveCellValue(value ?? "", value === null);
+    const { value, loaded } = getCellDisplay(selection.focusRow, selection.focusCol);
+    if (loaded) {
+      setActiveCellValue(value ?? "", value === null);
+    }
   }, [selection.focusRow, selection.focusCol, getCellDisplay, setActiveCellValue]);
 
   // 选区统计（带 statsSeqRef 防竞态，避免慢请求覆盖新选区）
@@ -234,8 +417,10 @@ export function useGridViewport(
   return {
     size,
     topRow,
+    topRowRef,
     setTopRow,
     scrollLeft,
+    scrollLeftRef,
     setScrollLeft,
     viewport,
     rowHeaderWidth,

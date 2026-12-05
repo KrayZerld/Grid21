@@ -1,10 +1,12 @@
 {
   "name": "grid21",
-  "version": "1.0.6",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "packageManager": "pnpm@12.25.1",
   "scripts": {
+    "preinstall": "node -e \"const ua=process.env.npm_config_user_agent||'';const ep=process.env.npm_execpath||'';if(!/^pnpm\\//.test(ua)&&!/pnpm/i.test(ep)){console.error('请使用 pnpm 管理依赖（例如: pnpm install）');process.exit(1)}\"",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "type-check": "tsc --noEmit",
@@ -18,17 +20,14 @@
     "@codemirror/autocomplete": "^6.18.6",
     "@codemirror/commands": "^6.8.0",
     "@codemirror/lang-sql": "^6.8.0",
-    "@codemirror/language": "^6.10.8",
     "@codemirror/state": "^6.5.2",
     "@codemirror/theme-one-dark": "^6.1.2",
     "@codemirror/view": "^6.36.4",
     "@tauri-apps/api": "~2.12.0",
-    "@tauri-apps/plugin-dialog": "^2.2.0",
-    "clsx": "^2.1.1",
+    "@tauri-apps/plugin-dialog": "~2.8.0",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tailwind-merge": "^3.0.1",
     "zustand": "^5.0.3"
   },
   "devDependencies": {

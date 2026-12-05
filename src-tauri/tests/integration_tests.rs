@@ -12,7 +12,7 @@ use grid21_lib::core::workspace::WorkspaceManager;
 use grid21_lib::ops::{
     autofill::{self, AutofillRequest},
     formula, io_export, io_import,
-    join_dedup::{self, DedupRequest, JoinBringCol, JoinKeyPair, JoinRequest},
+    join_dedup::{self, DedupRequest, JoinBringCol, JoinKeyPair, JoinRequest, MergeRequest},
     sql_console,
     structure::{self, CellEditInput},
     view,
@@ -862,6 +862,603 @@ fn test_structure_ops_ordering_find_replace_reload_and_config_atomicity() {
     assert!(!dead_dir.exists(), "孤儿会话目录必须被清理");
     assert!(alive_sess.session_dir.exists(), "持锁存活会话目录绝不可误删");
     alive_sess.cleanup().unwrap();
+
+    ws.shutdown_cleanup();
+}
+
+#[test]
+fn test_xlsx_excel_serial_dates_and_common_date_formats_cast() {
+    let (dir, ws) = make_test_ws();
+    let xlsx_path = dir.path().join("excel_dates.xlsx");
+
+    // 构造真实 .xlsx：包含常规文本/数值型 Excel 序列号（46240 = 2026-08-06）、带时间序列号、1900 闰年边界、常见日期文本与脏值
+    {
+        let mut wb = rust_xlsxwriter::Workbook::new();
+        let ws_sheet = wb.add_worksheet();
+        let date_fmt = rust_xlsxwriter::Format::new().set_num_format("yyyy-mm-dd");
+        ws_sheet.write_string(0, 0, "serial_date").unwrap();
+        ws_sheet.write_string(0, 1, "serial_ts").unwrap();
+        ws_sheet.write_string(0, 2, "styled_date").unwrap();
+        ws_sheet.write_string(0, 3, "dirty_col").unwrap();
+
+        // Row 1: 46240 -> 2026-08-06, 46240.5 -> 2026-08-06 12:00:00
+        ws_sheet.write_number(1, 0, 46240.0).unwrap();
+        ws_sheet.write_string(1, 1, "46240.5").unwrap();
+        ws_sheet
+            .write_number_with_format(1, 2, 46240.0, &date_fmt)
+            .unwrap();
+        ws_sheet.write_string(1, 3, "46240").unwrap();
+
+        // Row 2: 1900 闰年边界前 (59 -> 1900-02-28) & 常见斜杠格式
+        ws_sheet.write_string(2, 0, "59").unwrap();
+        ws_sheet.write_string(2, 1, "2026/8/6 09:30:00").unwrap();
+        ws_sheet
+            .write_number_with_format(2, 2, 61.0, &date_fmt)
+            .unwrap();
+        ws_sheet.write_string(2, 3, "0").unwrap();
+
+        // Row 3: 1900-03-01 (61) & 中文日期格式
+        ws_sheet.write_string(3, 0, "61").unwrap();
+        ws_sheet.write_string(3, 1, "2026年8月6日 18:45:00").unwrap();
+        ws_sheet.write_string(3, 2, "2026/08/06").unwrap();
+        ws_sheet.write_string(3, 3, "not_a_date").unwrap();
+
+        // Row 4: 紧凑 8 位日期 & 点分日期
+        ws_sheet.write_string(4, 0, "20260806").unwrap();
+        ws_sheet.write_string(4, 1, "46240").unwrap();
+        ws_sheet.write_string(4, 2, "2026.8.6").unwrap();
+        ws_sheet.write_string(4, 3, "99999999").unwrap();
+
+        wb.save(&xlsx_path).unwrap();
+    }
+
+    let metas = io_import::import_file(&ws, xlsx_path.to_str().unwrap(), |_, _, _| {}).unwrap();
+    assert_eq!(metas.len(), 1);
+    let sheet = &metas[0];
+
+    // 验证带日期格式的单元格导入时已直接解析为 YYYY-MM-DD，未带格式的 46240 导入为文本 "46240"
+    let vp_raw = view::get_viewport(&ws, &sheet.sheet_id, 0, 10, 0, 4).unwrap();
+    assert_eq!(vp_raw.cells[0][0].as_deref(), Some("46240"));
+    assert_eq!(vp_raw.cells[0][2].as_deref(), Some("2026-08-06"));
+    assert_eq!(vp_raw.cells[1][2].as_deref(), Some("1900-03-01"));
+
+    // 1. serial_date 列转 DATE：预检应 0 脏值，且转换结果全部精准匹配
+    let preview_date =
+        structure::cast_column_preview(&ws, &sheet.sheet_id, "c0", ColumnType::Date).unwrap();
+    assert_eq!(preview_date.total_non_null, 4);
+    assert_eq!(preview_date.invalid_count, 0);
+    structure::cast_column_apply(&ws, &sheet.sheet_id, "c0", ColumnType::Date, false).unwrap();
+
+    // 2. serial_ts 列转 TIMESTAMP：预检应 0 脏值，且带小数时间的序列号精准转到毫秒/秒
+    let preview_ts =
+        structure::cast_column_preview(&ws, &sheet.sheet_id, "c1", ColumnType::Timestamp).unwrap();
+    assert_eq!(preview_ts.total_non_null, 4);
+    assert_eq!(preview_ts.invalid_count, 0);
+    structure::cast_column_apply(&ws, &sheet.sheet_id, "c1", ColumnType::Timestamp, false).unwrap();
+
+    // 3. styled_date 列（混合 ISO + 斜杠 + 点分）转 DATE
+    let preview_mixed =
+        structure::cast_column_preview(&ws, &sheet.sheet_id, "c2", ColumnType::Date).unwrap();
+    assert_eq!(preview_mixed.invalid_count, 0);
+    structure::cast_column_apply(&ws, &sheet.sheet_id, "c2", ColumnType::Date, false).unwrap();
+
+    let vp_casted = view::get_viewport(&ws, &sheet.sheet_id, 0, 10, 0, 3).unwrap();
+    assert_eq!(vp_casted.cells[0][0].as_deref(), Some("2026-08-06"));
+    assert_eq!(vp_casted.cells[1][0].as_deref(), Some("1900-02-28"));
+    assert_eq!(vp_casted.cells[2][0].as_deref(), Some("1900-03-01"));
+    assert_eq!(vp_casted.cells[3][0].as_deref(), Some("2026-08-06"));
+
+    assert_eq!(
+        vp_casted.cells[0][1].as_deref(),
+        Some("2026-08-06 12:00:00")
+    );
+    assert_eq!(
+        vp_casted.cells[1][1].as_deref(),
+        Some("2026-08-06 09:30:00")
+    );
+    assert_eq!(
+        vp_casted.cells[2][1].as_deref(),
+        Some("2026-08-06 18:45:00")
+    );
+    assert_eq!(
+        vp_casted.cells[3][1].as_deref(),
+        Some("2026-08-06 00:00:00")
+    );
+
+    assert_eq!(vp_casted.cells[0][2].as_deref(), Some("2026-08-06"));
+    assert_eq!(vp_casted.cells[1][2].as_deref(), Some("1900-03-01"));
+    assert_eq!(vp_casted.cells[2][2].as_deref(), Some("2026-08-06"));
+    assert_eq!(vp_casted.cells[3][2].as_deref(), Some("2026-08-06"));
+
+    // 4. dirty_col 中 "0"、"not_a_date"、"99999999" 必须被识别为 3 个脏值，严格模式拦截
+    let preview_dirty =
+        structure::cast_column_preview(&ws, &sheet.sheet_id, "c3", ColumnType::Date).unwrap();
+    assert_eq!(preview_dirty.total_non_null, 4);
+    assert_eq!(preview_dirty.invalid_count, 3);
+    assert!(
+        structure::cast_column_apply(&ws, &sheet.sheet_id, "c3", ColumnType::Date, false).is_err()
+    );
+
+    ws.shutdown_cleanup();
+}
+
+#[test]
+fn test_xlsx_time_only_import_and_small_chunk_export_with_dengxian_font() {
+    let (dir, ws) = make_test_ws();
+    let time_xlsx = dir.path().join("time_only.xlsx");
+
+    // 1. 构造含纯时间（19:03:11 与 00:00:00）及完整日期时间的 .xlsx
+    {
+        let mut wb = rust_xlsxwriter::Workbook::new();
+        let ws_sheet = wb.add_worksheet();
+        let time_fmt = rust_xlsxwriter::Format::new().set_num_format("hh:mm:ss");
+        let dt_fmt = rust_xlsxwriter::Format::new().set_num_format("yyyy-mm-dd hh:mm:ss");
+        ws_sheet.write_string(0, 0, "clock_time").unwrap();
+        ws_sheet.write_string(0, 1, "full_dt").unwrap();
+
+        // 19:03:11 = (19*3600 + 3*60 + 11) / 86400
+        let t_190311 = (19.0 * 3600.0 + 3.0 * 60.0 + 11.0) / 86400.0;
+        ws_sheet
+            .write_number_with_format(1, 0, t_190311, &time_fmt)
+            .unwrap();
+        ws_sheet
+            .write_number_with_format(1, 1, 46240.0 + t_190311, &dt_fmt)
+            .unwrap();
+
+        ws_sheet
+            .write_number_with_format(2, 0, 0.0, &time_fmt)
+            .unwrap();
+        ws_sheet
+            .write_number_with_format(2, 1, 46240.0, &dt_fmt)
+            .unwrap();
+
+        wb.save(&time_xlsx).unwrap();
+    }
+
+    let metas = io_import::import_file(&ws, time_xlsx.to_str().unwrap(), |_, _, _| {}).unwrap();
+    let vp = view::get_viewport(&ws, &metas[0].sheet_id, 0, 5, 0, 2).unwrap();
+    assert_eq!(vp.cells[0][0].as_deref(), Some("19:03:11"));
+    assert_eq!(vp.cells[0][1].as_deref(), Some("2026-08-06 19:03:11"));
+    assert_eq!(vp.cells[1][0].as_deref(), Some("00:00:00"));
+    assert_eq!(vp.cells[1][1].as_deref(), Some("2026-08-06"));
+
+    // 2. 验证单分片 1000 行拆分为多个文件（2,500 行 -> 3 个分片：1000 + 1000 + 500）且默认字体为 DengXian
+    let csv_2500 = dir.path().join("rows_2500.csv");
+    let mut csv_buf = String::from("id,label\n");
+    for i in 0..2500 {
+        csv_buf.push_str(&format!("{},item_{}\n", i, i));
+    }
+    fs::write(&csv_2500, csv_buf).unwrap();
+    let s2500 = io_import::import_file(&ws, csv_2500.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
+        .clone();
+
+    let out_xlsx = dir.path().join("split_out.xlsx");
+    let export_res = io_export::run_export(
+        &ws,
+        &ExportConfig {
+            sheet_id: s2500.sheet_id.clone(),
+            target_path: out_xlsx.to_string_lossy().into_owned(),
+            format: "xlsx".into(),
+            use_active_view: false,
+            delimiter: ",".into(),
+            encoding: "utf8".into(),
+            quote_all: false,
+            null_repr: "".into(),
+            xlsx_split_mode: "files".into(),
+            xlsx_chunk_rows: 1000,
+            parquet_compression: "snappy".into(),
+            fields: vec![
+                ExportFieldConfig {
+                    col_id: "c0".into(),
+                    output_name: "id".into(),
+                    included: true,
+                    force_text: false,
+                    date_format: None,
+                    decimal_places: None,
+                },
+                ExportFieldConfig {
+                    col_id: "c1".into(),
+                    output_name: "label".into(),
+                    included: true,
+                    force_text: false,
+                    date_format: None,
+                    decimal_places: None,
+                },
+            ],
+        },
+        |_, _, _| {},
+    )
+    .unwrap();
+
+    assert_eq!(export_res.exported_rows, 2500);
+    assert_eq!(export_res.output_files.len(), 3);
+
+    // 逐个回读分片验证准确行数：1000 / 1000 / 500
+    let p1 = io_import::import_file(&ws, &export_res.output_files[0], |_, _, _| {}).unwrap();
+    let p2 = io_import::import_file(&ws, &export_res.output_files[1], |_, _, _| {}).unwrap();
+    let p3 = io_import::import_file(&ws, &export_res.output_files[2], |_, _, _| {}).unwrap();
+    assert_eq!(p1[0].total_rows, 1000);
+    assert_eq!(p2[0].total_rows, 1000);
+    assert_eq!(p3[0].total_rows, 500);
+
+    // 验证 xlsx 样式表内确已写入 DengXian 11pt 字体
+    let mut wb_check: calamine::Xlsx<_> =
+        calamine::open_workbook(&export_res.output_files[0]).unwrap();
+    let style_range = wb_check.worksheet_style("Sheet1").unwrap();
+    let header_font = style_range
+        .get((0, 0))
+        .and_then(|s| s.font.as_ref())
+        .and_then(|f| f.name.as_deref());
+    let cell_font = style_range
+        .get((1, 0))
+        .and_then(|s| s.font.as_ref())
+        .and_then(|f| f.name.as_deref());
+    assert_eq!(header_font, Some("DengXian"));
+    assert_eq!(cell_font, Some("DengXian"));
+
+    ws.shutdown_cleanup();
+}
+
+#[test]
+fn test_merge_sheets_intersection_and_single_column_clear_range() {
+    let (dir, ws) = make_test_ws();
+
+    // 1. 多表合并测试（按交集列、类型冲突自动转 VARCHAR、附加 _source）
+    let csv_a = dir.path().join("jan.csv");
+    let csv_b = dir.path().join("feb.csv");
+    fs::write(&csv_a, "id,amount,only_a,code\n1,100,x,10\n2,200,y,20\n").unwrap();
+    fs::write(&csv_b, "id,amount,only_b,code\n3,300,z,A-30\n4,400,w,B-40\n").unwrap();
+
+    let sa = io_import::import_file(&ws, csv_a.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
+    let sb = io_import::import_file(&ws, csv_b.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
+
+    // id / amount 两表均为 BIGINT（合并保留 BIGINT）；code 在表 A 为 BIGINT、表 B 为 VARCHAR（合并统一 VARCHAR）
+    structure::cast_column_apply(&ws, &sa.sheet_id, "c0", ColumnType::BigInt, false).unwrap();
+    structure::cast_column_apply(&ws, &sa.sheet_id, "c1", ColumnType::BigInt, false).unwrap();
+    structure::cast_column_apply(&ws, &sa.sheet_id, "c3", ColumnType::BigInt, false).unwrap();
+    structure::cast_column_apply(&ws, &sb.sheet_id, "c0", ColumnType::BigInt, false).unwrap();
+    structure::cast_column_apply(&ws, &sb.sheet_id, "c1", ColumnType::BigInt, false).unwrap();
+
+    // 非交集列必须报错
+    assert!(join_dedup::run_merge_sheets(
+        &ws,
+        MergeRequest {
+            sheet_ids: vec![sa.sheet_id.clone(), sb.sheet_id.clone()],
+            output_columns: vec!["id".into(), "only_a".into()],
+            include_source_column: false,
+            output_sheet_name: None,
+        }
+    )
+    .is_err());
+
+    // 合法合并（故意按 sb 在前、sa 在后验证顺序保留 + _source 溯源）
+    let merged = join_dedup::run_merge_sheets(
+        &ws,
+        MergeRequest {
+            sheet_ids: vec![sb.sheet_id.clone(), sa.sheet_id.clone()],
+            output_columns: vec!["id".into(), "amount".into(), "code".into()],
+            include_source_column: true,
+            output_sheet_name: Some("Q1_merged".into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(merged.total_rows, 4);
+    assert_eq!(merged.source_sheets_count, 2);
+    assert_eq!(merged.sheet.alias, "Q1_merged");
+    assert_eq!(merged.sheet.columns.len(), 4);
+    assert_eq!(merged.sheet.columns[0].data_type, ColumnType::BigInt);
+    assert_eq!(merged.sheet.columns[1].data_type, ColumnType::BigInt);
+    assert_eq!(merged.sheet.columns[2].data_type, ColumnType::Varchar);
+    assert_eq!(merged.sheet.columns[3].name, "_source");
+
+    let vp_m = view::get_viewport(&ws, &merged.sheet.sheet_id, 0, 10, 0, 4).unwrap();
+    assert_eq!(vp_m.cells[0][0].as_deref(), Some("3"));
+    assert_eq!(vp_m.cells[0][2].as_deref(), Some("A-30"));
+    assert_eq!(vp_m.cells[0][3].as_deref(), Some(sb.alias.as_str()));
+    assert_eq!(vp_m.cells[2][0].as_deref(), Some("1"));
+    assert_eq!(vp_m.cells[2][2].as_deref(), Some("10"));
+    assert_eq!(vp_m.cells[2][3].as_deref(), Some(sa.alias.as_str()));
+
+    // 2. 单列选区清空测试：小选区（≤ 5,000 行）可撤销，大选区（> 5,000 行）走向量化且仅清可见行
+    let clr_small =
+        structure::clear_column_range(&ws, &merged.sheet.sheet_id, "c2", 1, 2).unwrap();
+    assert!(!clr_small.used_vectorized_sql);
+    assert_eq!(clr_small.cleared_rows, 2);
+    assert!(clr_small.sheet.can_undo);
+    let vp_after_small = view::get_viewport(&ws, &merged.sheet.sheet_id, 0, 4, 2, 1).unwrap();
+    assert_eq!(vp_after_small.cells[0][0].as_deref(), Some("A-30"));
+    assert_eq!(vp_after_small.cells[1][0], None);
+    assert_eq!(vp_after_small.cells[2][0], None);
+    assert_eq!(vp_after_small.cells[3][0].as_deref(), Some("20"));
+
+    // Undo 必须完整恢复这两格，Redo 再次清空
+    structure::undo(&ws, &merged.sheet.sheet_id).unwrap();
+    let vp_undone = view::get_viewport(&ws, &merged.sheet.sheet_id, 0, 4, 2, 1).unwrap();
+    assert_eq!(vp_undone.cells[1][0].as_deref(), Some("B-40"));
+    assert_eq!(vp_undone.cells[2][0].as_deref(), Some("10"));
+    structure::redo(&ws, &merged.sheet.sheet_id).unwrap();
+    let vp_redone = view::get_viewport(&ws, &merged.sheet.sheet_id, 0, 4, 2, 1).unwrap();
+    assert_eq!(vp_redone.cells[1][0], None);
+    assert_eq!(vp_redone.cells[2][0], None);
+
+    // 构造 6,000 行表，筛选出 grp='A' (5,500 行) 并向量化清空整列 val，验证 grp='B' (500 行) 毫发无损
+    let csv_6k = dir.path().join("big_clear.csv");
+    let mut big_buf = String::from("grp,val\n");
+    for i in 0..6000 {
+        let g = if i < 5500 { "A" } else { "B" };
+        big_buf.push_str(&format!("{},v_{}\n", g, i));
+    }
+    fs::write(&csv_6k, big_buf).unwrap();
+    let s6k = io_import::import_file(&ws, csv_6k.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
+        .clone();
+    let filtered = view::apply_sort_filter(
+        &ws,
+        &s6k.sheet_id,
+        vec![],
+        vec![FilterSpec {
+            col_id: "c0".into(),
+            kind: FilterKind::Equals,
+            values: vec![],
+            include_null: false,
+            value: Some("A".into()),
+            value2: None,
+        }],
+    )
+    .unwrap();
+    assert_eq!(filtered.visible_rows, 5500);
+
+    let clr_big = structure::clear_column_range(&ws, &s6k.sheet_id, "c1", 0, 5499).unwrap();
+    assert!(clr_big.used_vectorized_sql);
+    assert_eq!(clr_big.cleared_rows, 5500);
+
+    view::clear_view(&ws, &s6k.sheet_id).unwrap();
+    let vp_a = view::get_viewport(&ws, &s6k.sheet_id, 0, 3, 1, 1).unwrap();
+    assert_eq!(vp_a.cells[0][0], None);
+    assert_eq!(vp_a.cells[2][0], None);
+    let vp_b = view::get_viewport(&ws, &s6k.sheet_id, 5500, 3, 1, 1).unwrap();
+    assert_eq!(vp_b.cells[0][0].as_deref(), Some("v_5500"));
+    assert_eq!(vp_b.cells[1][0].as_deref(), Some("v_5501"));
+
+    ws.shutdown_cleanup();
+}
+
+#[test]
+fn test_security_audit_regressions_sql_bypass_i64_min_parquet_preview_and_revisions() {
+    let (dir, ws) = make_test_ws();
+
+    // 1. 准备测试 CSV 与 Parquet
+    let csv_path = dir.path().join("audit_orders.csv");
+    fs::write(
+        &csv_path,
+        format!(
+            "id,tag,amount\n{},alpha,21\n{},beta,35.5\n",
+            i64::MIN,
+            i64::MAX
+        ),
+    )
+    .unwrap();
+    let sheet = io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
+        .clone();
+    structure::cast_column_apply(&ws, &sheet.sheet_id, "c0", ColumnType::BigInt, false).unwrap();
+    structure::cast_column_apply(&ws, &sheet.sheet_id, "c2", ColumnType::Double, false).unwrap();
+
+    // 2. SQL 沙箱绕过渗透回归：逗号隐式扫表、括号隐式扫表、DESCRIBE/SUMMARIZE 读文件、SHOW ALL TABLES、括号逃逸、*_scan
+    let normalized_csv = csv_path.to_string_lossy().replace('\\', "/");
+    let bypass_sqls = vec![
+        format!("SELECT * FROM audit_orders, '{}'", normalized_csv),
+        format!("SELECT * FROM ('{}')", normalized_csv),
+        format!("DESCRIBE '{}'", normalized_csv),
+        format!("SUMMARIZE '{}'", normalized_csv),
+        format!("SELECT * FROM csv_scan('{}')", normalized_csv),
+        "SHOW ALL TABLES".to_string(),
+        "SHOW TABLES".to_string(),
+        "SELECT * FROM audit_orders) AS a UNION ALL (SELECT 1, 'x', 2.0".to_string(),
+    ];
+    for bad_sql in bypass_sqls {
+        let err = sql_console::execute_sql_query(&ws, &bad_sql, None).unwrap_err();
+        assert!(
+            matches!(err, GridError::SqlReadOnlyViolation(_)),
+            "绕过 SQL 必须被只读沙箱拦截: {} -> {:?}",
+            bad_sql,
+            err
+        );
+    }
+
+    // 合法含字符串字面量与表函数的 SQL 不得误杀
+    let ok_where = sql_console::execute_sql_query(
+        &ws,
+        "SELECT id, tag FROM audit_orders WHERE tag = 'alpha'",
+        Some("ok_where"),
+    )
+    .unwrap();
+    assert_eq!(ok_where.row_count, 1);
+
+    let ok_range = sql_console::execute_sql_query(
+        &ws,
+        "SELECT i FROM range(3) t(i)",
+        Some("ok_range"),
+    )
+    .unwrap();
+    assert_eq!(ok_range.row_count, 3);
+
+    // 3. XLSX 导出 i64::MIN / i64::MAX 零溢出回读 + decimal_places 数字格式保留
+    let xlsx_out = dir.path().join("i64_min_bounds.xlsx");
+    let export_fields = vec![
+        ExportFieldConfig {
+            col_id: "c0".into(),
+            output_name: "id".into(),
+            included: true,
+            force_text: false,
+            date_format: None,
+            decimal_places: None,
+        },
+        ExportFieldConfig {
+            col_id: "c2".into(),
+            output_name: "amount".into(),
+            included: true,
+            force_text: false,
+            date_format: None,
+            decimal_places: Some(2),
+        },
+    ];
+    io_export::run_export(
+        &ws,
+        &ExportConfig {
+            sheet_id: sheet.sheet_id.clone(),
+            target_path: xlsx_out.to_string_lossy().into_owned(),
+            format: "xlsx".into(),
+            use_active_view: false,
+            delimiter: ",".into(),
+            encoding: "utf8".into(),
+            quote_all: false,
+            null_repr: "".into(),
+            xlsx_split_mode: "sheets".into(),
+            xlsx_chunk_rows: 1_000_000,
+            parquet_compression: "snappy".into(),
+            fields: export_fields.clone(),
+        },
+        |_, _, _| {},
+    )
+    .unwrap();
+
+    let re_xlsx = io_import::import_file(&ws, xlsx_out.to_str().unwrap(), |_, _, _| {}).unwrap();
+    let vp_xlsx = view::get_viewport(&ws, &re_xlsx[0].sheet_id, 0, 5, 0, 2).unwrap();
+    assert_eq!(vp_xlsx.cells[0][0].as_deref(), Some("-9223372036854775808"));
+    assert_eq!(vp_xlsx.cells[1][0].as_deref(), Some("9223372036854775807"));
+
+    // 验证 XLSX 金额列样式已写入 0.00 数字格式
+    let mut wb_check: calamine::Xlsx<_> = calamine::open_workbook(&xlsx_out).unwrap();
+    let style_range = wb_check.worksheet_style("Sheet1").unwrap();
+    let num_fmt = style_range
+        .get((1, 1))
+        .and_then(|s| s.number_format.as_ref())
+        .map(|nf| nf.format_code.as_str());
+    assert_eq!(num_fmt, Some("0.00"));
+
+    // 4. Parquet 导出重名列拦截 + Parquet preview_reload 返回真实列名与数据（非乱码）
+    let pq_out = dir.path().join("audit_out.parquet");
+    let dup_pq_err = io_export::run_export(
+        &ws,
+        &ExportConfig {
+            sheet_id: sheet.sheet_id.clone(),
+            target_path: pq_out.to_string_lossy().into_owned(),
+            format: "parquet".into(),
+            use_active_view: false,
+            delimiter: ",".into(),
+            encoding: "utf8".into(),
+            quote_all: false,
+            null_repr: "".into(),
+            xlsx_split_mode: "sheets".into(),
+            xlsx_chunk_rows: 1_000_000,
+            parquet_compression: "snappy".into(),
+            fields: vec![
+                ExportFieldConfig {
+                    col_id: "c0".into(),
+                    output_name: "dup".into(),
+                    included: true,
+                    force_text: false,
+                    date_format: None,
+                    decimal_places: None,
+                },
+                ExportFieldConfig {
+                    col_id: "c1".into(),
+                    output_name: "dup".into(),
+                    included: true,
+                    force_text: false,
+                    date_format: None,
+                    decimal_places: None,
+                },
+            ],
+        },
+        |_, _, _| {},
+    )
+    .unwrap_err();
+    assert!(matches!(dup_pq_err, GridError::InvalidArgument(_)));
+
+    io_export::run_export(
+        &ws,
+        &ExportConfig {
+            sheet_id: sheet.sheet_id.clone(),
+            target_path: pq_out.to_string_lossy().into_owned(),
+            format: "parquet".into(),
+            use_active_view: false,
+            delimiter: ",".into(),
+            encoding: "utf8".into(),
+            quote_all: false,
+            null_repr: "".into(),
+            xlsx_split_mode: "sheets".into(),
+            xlsx_chunk_rows: 1_000_000,
+            parquet_compression: "snappy".into(),
+            fields: export_fields,
+        },
+        |_, _, _| {},
+    )
+    .unwrap();
+
+    let pq_prev = io_import::preview_reload(&ImportSpec {
+        source_path: pq_out.to_string_lossy().into_owned(),
+        format: "parquet".into(),
+        encoding: "utf8".into(),
+        delimiter: ",".into(),
+        has_header: true,
+        skip_rows: 0,
+        ignore_errors: false,
+        sheet_name: None,
+    })
+    .unwrap();
+    assert_eq!(pq_prev.headers, vec!["id".to_string(), "amount".to_string()]);
+    assert_eq!(pq_prev.rows.len(), 2);
+    assert_eq!(pq_prev.rows[0][0].as_deref(), Some("-9223372036854775808"));
+
+    // 5. 乐观并发修订号校验与 TypeValidation 内部表名脱敏校验
+    let rev_before = {
+        let inner = ws.inner.lock().unwrap();
+        inner.sheet_revision(&sheet.sheet_id)
+    };
+    structure::edit_cells(
+        &ws,
+        &sheet.sheet_id,
+        vec![CellEditInput {
+            view_row: 0,
+            col_id: "c1".into(),
+            value: Some("alpha_v2".into()),
+        }],
+    )
+    .unwrap();
+    {
+        let inner = ws.inner.lock().unwrap();
+        assert!(inner.verify_revision(&sheet.sheet_id, rev_before).is_err());
+        assert!(inner
+            .verify_revision(&sheet.sheet_id, inner.sheet_revision(&sheet.sheet_id))
+            .is_ok());
+    }
+
+    let leaked_err = GridError::TypeValidation("无法更新表 \"__phys_s_abc123\" 中的列".into());
+    let json = serde_json::to_value(&leaked_err).unwrap();
+    assert!(
+        !json["message"].as_str().unwrap().contains("__phys_"),
+        "TypeValidation 序列化必须脱敏内部表名，实际: {}",
+        json
+    );
+
+    // 6. reload_sheet 目标不存在时必须报错而非静默创建新表
+    let missing_reload = io_import::reload_sheet(
+        &ws,
+        "s_nonexistent_sheet",
+        &ImportSpec {
+            source_path: csv_path.to_string_lossy().into_owned(),
+            format: "csv".into(),
+            encoding: "utf8".into(),
+            delimiter: ",".into(),
+            has_header: true,
+            skip_rows: 0,
+            ignore_errors: false,
+            sheet_name: None,
+        },
+        |_, _, _| {},
+    )
+    .unwrap_err();
+    assert!(matches!(missing_reload, GridError::SheetNotFound(_)));
 
     ws.shutdown_cleanup();
 }

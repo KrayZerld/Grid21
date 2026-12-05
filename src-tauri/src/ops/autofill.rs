@@ -558,6 +558,7 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
         if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == req.sheet_id) {
             m.is_dirty = true;
         }
+        inner.bump_revision(&req.sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, &req.sheet_id);
     } else {
         // 百万行向量化路径（或列级表达式）：先 Flush Delta，再在事务内单条 DuckDB UPDATE 一步完成
@@ -577,10 +578,19 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
         );
         if let Err(e) = inner.conn.execute_batch(&update_sql) {
             let _ = inner.conn.execute_batch("ROLLBACK;");
-            return Err(GridError::TypeValidation(format!(
-                "向量化自动填充失败（请检查源列与目标列类型是否匹配）: {}",
-                e
-            )));
+            let err_msg = e.to_string();
+            let lower = err_msg.to_ascii_lowercase();
+            if lower.contains("conversion")
+                || lower.contains("cast")
+                || lower.contains("out of range")
+                || lower.contains("binder")
+            {
+                return Err(GridError::TypeValidation(format!(
+                    "向量化自动填充失败（请检查源列与目标列类型是否匹配）: {}",
+                    err_msg
+                )));
+            }
+            return Err(GridError::DuckDb(e));
         }
 
         if let Some(d) = inner.deltas.get_mut(&req.sheet_id) {
@@ -589,6 +599,7 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
         if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == req.sheet_id) {
             m.is_dirty = true;
         }
+        inner.bump_revision(&req.sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, &req.sheet_id);
     }
 

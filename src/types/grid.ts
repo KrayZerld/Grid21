@@ -114,6 +114,12 @@ export interface CellEditResult {
   formulaHint: string | null;
 }
 
+export interface ClearRangeResult {
+  sheet: SheetMeta;
+  clearedRows: number;
+  usedVectorizedSql: boolean;
+}
+
 export interface CastPreviewResponse {
   totalNonNull: number;
   invalidCount: number;
@@ -158,6 +164,20 @@ export interface JoinResult {
   totalRows: number;
   matchedRows: number;
   unmatchedRows: number;
+  elapsedMs: number;
+}
+
+export interface MergeRequest {
+  sheetIds: string[];
+  outputColumns: string[];
+  includeSourceColumn: boolean;
+  outputSheetName: string | null;
+}
+
+export interface MergeResult {
+  sheet: SheetMeta;
+  totalRows: number;
+  sourceSheetsCount: number;
   elapsedMs: number;
 }
 

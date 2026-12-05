@@ -1,9 +1,10 @@
 use std::path::Path;
 
 use calamine::{open_workbook_auto, Reader};
+use duckdb::Connection;
 
 use crate::core::error::{GridError, GridResult};
-use crate::core::types::ImportSpec;
+use crate::core::types::{quote_ident, quote_str, ImportSpec};
 
 use super::encoding::{read_sample_bytes, resolve_encoding, trim_incomplete_utf8_tail};
 use super::xlsx::cell_data_to_string;
@@ -14,6 +15,60 @@ pub fn preview_reload(spec: &ImportSpec) -> GridResult<ReloadPreviewResponse> {
     let path = Path::new(&spec.source_path);
     if !path.exists() {
         return Err(GridError::InvalidArgument("源文件已移动或不存在".into()));
+    }
+
+    if spec.format == "parquet" {
+        let conn = Connection::open_in_memory()?;
+        let normalized = spec.source_path.replace('\\', "/");
+        let mut desc_stmt = conn.prepare(&format!(
+            "DESCRIBE SELECT * FROM read_parquet({})",
+            quote_str(&normalized)
+        ))?;
+        let mut raw_cols = Vec::new();
+        let mut desc_rows = desc_stmt.query([])?;
+        while let Some(r) = desc_rows.next()? {
+            raw_cols.push(r.get::<_, String>(0)?);
+        }
+        drop(desc_rows);
+        drop(desc_stmt);
+
+        if raw_cols.is_empty() {
+            return Ok(ReloadPreviewResponse {
+                headers: vec![],
+                rows: vec![],
+                detected_encoding: "utf8".into(),
+                detected_delimiter: ",".into(),
+                available_sheets: vec![],
+            });
+        }
+
+        let headers = ensure_unique_col_names(raw_cols.clone());
+        let select_exprs = raw_cols
+            .iter()
+            .map(|c| format!("CAST({} AS VARCHAR)", quote_ident(c)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {cols} FROM read_parquet({path}) LIMIT 50",
+            cols = select_exprs,
+            path = quote_str(&normalized)
+        ))?;
+        let mut rows_iter = stmt.query([])?;
+        let mut rows = Vec::new();
+        while let Some(r) = rows_iter.next()? {
+            let mut row = Vec::with_capacity(raw_cols.len());
+            for i in 0..raw_cols.len() {
+                row.push(r.get::<_, Option<String>>(i)?);
+            }
+            rows.push(row);
+        }
+        return Ok(ReloadPreviewResponse {
+            headers,
+            rows,
+            detected_encoding: "utf8".into(),
+            detected_delimiter: ",".into(),
+            available_sheets: vec![],
+        });
     }
 
     if spec.format == "xlsx" {

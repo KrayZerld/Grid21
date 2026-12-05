@@ -8,35 +8,103 @@ import { CanvasGrid } from "./components/grid/CanvasGrid";
 import { BottomBar } from "./components/layout/BottomBar";
 import { FormulaPreviewBar } from "./components/layout/FormulaPreviewBar";
 import { TopToolbar } from "./components/layout/TopToolbar";
+import { AboutModal } from "./components/modals/AboutModal";
 import { ConfirmHeavyOpModal } from "./components/modals/ConfirmHeavyOpModal";
 import { DedupModal } from "./components/modals/DedupModal";
 import { ExportModal } from "./components/modals/ExportModal";
 import { FindReplaceModal } from "./components/modals/FindReplaceModal";
+import { MergeSheetsModal } from "./components/modals/MergeSheetsModal";
 import { ReloadImportModal } from "./components/modals/ReloadImportModal";
 import { VlookupModal } from "./components/modals/VlookupModal";
 import { SqlConsoleDrawer } from "./components/sql/SqlConsoleDrawer";
 import { useWorkspaceStore } from "./store/useWorkspaceStore";
 import { formatError, type ProgressPayload } from "./types/grid";
+import { importFilesWithFeedback } from "./utils/importFiles";
+
+const ProgressBanner: React.FC = () => {
+  const progress = useWorkspaceStore((s) => s.progress);
+  if (!progress) return null;
+  const pct =
+    progress.percent !== null ? Math.max(0, Math.min(100, progress.percent)) : 60;
+  return (
+    <div
+      className="absolute bottom-3 left-1/2 -translate-x-1/2 z-40 w-96 rounded-2xl border shadow-xl px-4 py-2.5 space-y-1.5"
+      style={{
+        backgroundColor: "var(--md-surface-container-low)",
+        borderColor: "var(--md-outline-variant)",
+      }}
+    >
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-medium truncate">{progress.detail}</span>
+        {progress.percent !== null && (
+          <span className="font-mono text-[11px]">{pct.toFixed(0)}%</span>
+        )}
+      </div>
+      <div
+        className="h-1.5 w-full rounded-full overflow-hidden"
+        style={{ backgroundColor: "var(--md-surface-container-highest)" }}
+      >
+        <div
+          className="h-full rounded-full transition-all duration-200"
+          style={{
+            width: `${pct}%`,
+            backgroundColor: "var(--md-primary)",
+          }}
+        />
+      </div>
+    </div>
+  );
+};
+
+const ToastStack: React.FC = () => {
+  const toasts = useWorkspaceStore((s) => s.toasts);
+  const dismissToast = useWorkspaceStore((s) => s.dismissToast);
+  if (toasts.length === 0) return null;
+  return (
+    <div className="fixed bottom-12 right-4 z-50 space-y-2 max-w-lg">
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          className="flex items-start justify-between gap-3 px-4 py-2.5 rounded-2xl border shadow-lg text-[13px]"
+          style={{
+            backgroundColor:
+              t.kind === "error"
+                ? "var(--md-error-container)"
+                : t.kind === "success"
+                ? "var(--md-tertiary-container)"
+                : "var(--md-surface-container-highest)",
+            color:
+              t.kind === "error" ? "var(--md-on-error-container)" : "var(--md-on-surface)",
+            borderColor: "var(--md-outline-variant)",
+          }}
+        >
+          <span className="min-w-0 flex-1 leading-relaxed break-words whitespace-pre-wrap max-h-48 overflow-y-auto select-text">
+            {t.message}
+          </span>
+          <button
+            onClick={() => dismissToast(t.id)}
+            className="opacity-70 hover:opacity-100 cursor-pointer shrink-0 mt-0.5"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 export const App: React.FC = () => {
-  const {
-    sheets,
-    activeSheetId,
-    selection,
-    setSheets,
-    upsertSheet,
-    activeModal,
-    setActiveModal,
-    themeMode,
-    setResolvedTheme,
-    progress,
-    setProgress,
-    toasts,
-    dismissToast,
-    pushToast,
-  } = useWorkspaceStore();
-
-  const activeSheet = sheets.find((s) => s.sheetId === activeSheetId) ?? null;
+  const activeSheet = useWorkspaceStore(
+    (s) => s.sheets.find((item) => item.sheetId === s.activeSheetId) ?? null
+  );
+  const activeModal = useWorkspaceStore((s) => s.activeModal);
+  const themeMode = useWorkspaceStore((s) => s.themeMode);
+  const setSheets = useWorkspaceStore((s) => s.setSheets);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
+  const setResolvedTheme = useWorkspaceStore((s) => s.setResolvedTheme);
+  const handleProgressEvent = useWorkspaceStore((s) => s.handleProgressEvent);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
 
   // 深色/浅色主题同步（useLayoutEffect 确保在任何子组件 Canvas 重绘前同步写入 data-theme）
   useLayoutEffect(() => {
@@ -91,53 +159,34 @@ export const App: React.FC = () => {
     let unlistenClose: (() => void) | null = null;
 
     listen<ProgressPayload>("grid21://progress", (ev) => {
-      if (ev.payload.done) {
-        setProgress(null);
-      } else {
-        setProgress(ev.payload);
+      if (!disposed) {
+        handleProgressEvent(ev.payload);
       }
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlistenProgress = fn;
-    });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenProgress = fn;
+      })
+      .catch(() => {});
 
     const win = getCurrentWindow();
 
     win
       .onDragDropEvent(async (ev) => {
+        if (disposed) return;
         if (ev.payload.type === "drop" && ev.payload.paths.length > 0) {
-          try {
-            const imported = await api.importFiles(ev.payload.paths);
-            const all = await api.listSheets();
-            setSheets(all, imported[0]?.sheetId ?? null);
-            pushToast(
-              "success",
-              `已极速导入 ${imported.length} 张表（共 ${imported
-                .reduce((a, b) => a + b.totalRows, 0)
-                .toLocaleString()} 行）`
-            );
-            for (const s of imported) {
-              for (const w of s.importWarnings ?? []) {
-                pushToast("warning", `「${s.alias}」${w}`);
-              }
-            }
-          } catch (e) {
-            pushToast("error", formatError(e).message);
-            // 多文件部分成功时同步工作区列表，避免幽灵表残留
-            api
-              .listSheets()
-              .then((all) => setSheets(all))
-              .catch(() => {});
-          }
+          await importFilesWithFeedback(ev.payload.paths);
         }
       })
       .then((fn) => {
         if (disposed) fn();
         else unlistenDrop = fn;
-      });
+      })
+      .catch(() => {});
 
     win
       .onCloseRequested(async (ev) => {
+        if (disposed) return;
         let dirty = true;
         try {
           dirty = await api.hasUnsavedChanges();
@@ -153,7 +202,8 @@ export const App: React.FC = () => {
       .then((fn) => {
         if (disposed) fn();
         else unlistenClose = fn;
-      });
+      })
+      .catch(() => {});
 
     return () => {
       disposed = true;
@@ -161,9 +211,9 @@ export const App: React.FC = () => {
       unlistenDrop?.();
       unlistenClose?.();
     };
-  }, [setSheets, setProgress, pushToast, setActiveModal]);
+  }, [setSheets, handleProgressEvent, pushToast, setActiveModal]);
 
-  // 全局快捷键：Ctrl+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Ctrl+F / Ctrl+H
+  // 全局快捷键：Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Ctrl+F
   useEffect(() => {
     const onKeyDown = async (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -174,48 +224,64 @@ export const App: React.FC = () => {
           target.isContentEditable ||
           target.closest(".cm-editor"));
       if (inInput) return;
-      if (!activeSheet) return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      const state = useWorkspaceStore.getState();
+      const curSheet =
+        state.sheets.find((s) => s.sheetId === state.activeSheetId) ?? null;
+      if (!curSheet) return;
+
+      const keyLower = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && keyLower === "z" && !e.shiftKey) {
+        if (state.activeModal) return;
         e.preventDefault();
         try {
-          upsertSheet(await api.undo(activeSheet.sheetId));
+          upsertSheet(await api.undo(curSheet.sheetId));
         } catch (err) {
           pushToast("error", formatError(err).message);
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        (keyLower === "y" || (keyLower === "z" && e.shiftKey))
+      ) {
+        if (state.activeModal) return;
         e.preventDefault();
         try {
-          upsertSheet(await api.redo(activeSheet.sheetId));
+          upsertSheet(await api.redo(curSheet.sheetId));
         } catch (err) {
           pushToast("error", formatError(err).message);
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      } else if ((e.ctrlKey || e.metaKey) && keyLower === "f") {
         e.preventDefault();
         setActiveModal("findReplace");
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+      } else if ((e.ctrlKey || e.metaKey) && keyLower === "c") {
+        // 若用户正在复制 Toast/状态栏/弹窗中的选中文本，或有业务弹窗开启，放行原生复制
+        const selectedDomText = window.getSelection()?.toString() ?? "";
+        if (selectedDomText.length > 0 || state.activeModal !== null) {
+          return;
+        }
         e.preventDefault();
         try {
           const tsv = await api.copySelectionTsv(
-            activeSheet.sheetId,
-            selection.anchorRow,
-            selection.focusRow,
-            selection.anchorCol,
-            selection.focusCol
+            curSheet.sheetId,
+            state.selection.anchorRow,
+            state.selection.focusRow,
+            state.selection.anchorCol,
+            state.selection.focusCol
           );
           await navigator.clipboard.writeText(tsv);
           pushToast("info", "已复制选区为 TSV（可直接粘贴到 Excel）");
         } catch (err) {
           pushToast("error", formatError(err).message);
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+      } else if ((e.ctrlKey || e.metaKey) && keyLower === "v") {
+        if (state.activeModal !== null) return;
         e.preventDefault();
         try {
           const text = await navigator.clipboard.readText();
           if (!text) return;
-          const r0 = Math.min(selection.anchorRow, selection.focusRow);
-          const c0 = Math.min(selection.anchorCol, selection.focusCol);
-          const updated = await api.pasteTsv(activeSheet.sheetId, r0, c0, text);
+          const r0 = Math.min(state.selection.anchorRow, state.selection.focusRow);
+          const c0 = Math.min(state.selection.anchorCol, state.selection.focusCol);
+          const updated = await api.pasteTsv(curSheet.sheetId, r0, c0, text);
           upsertSheet(updated);
           pushToast("success", "已粘贴剪贴板区域");
         } catch (err) {
@@ -226,7 +292,7 @@ export const App: React.FC = () => {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSheet, selection, upsertSheet, setActiveModal, pushToast]);
+  }, [upsertSheet, setActiveModal, pushToast]);
 
   const handleOpenPicker = async () => {
     try {
@@ -241,20 +307,9 @@ export const App: React.FC = () => {
       });
       if (!selected) return;
       const paths = Array.isArray(selected) ? selected : [selected];
-      const imported = await api.importFiles(paths);
-      const all = await api.listSheets();
-      setSheets(all, imported[0]?.sheetId ?? null);
-      for (const s of imported) {
-        for (const w of s.importWarnings ?? []) {
-          pushToast("warning", `「${s.alias}」${w}`);
-        }
-      }
+      await importFilesWithFeedback(paths);
     } catch (e) {
       pushToast("error", formatError(e).message);
-      api
-        .listSheets()
-        .then((all) => setSheets(all))
-        .catch(() => {});
     }
   };
 
@@ -316,35 +371,8 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* 底部全局进度条 */}
-        {progress && (
-          <div
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-40 w-96 rounded-2xl border shadow-xl px-4 py-2.5 space-y-1.5"
-            style={{
-              backgroundColor: "var(--md-surface-container-low)",
-              borderColor: "var(--md-outline-variant)",
-            }}
-          >
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium truncate">{progress.detail}</span>
-              {progress.percent !== null && (
-                <span className="font-mono text-[11px]">{progress.percent.toFixed(0)}%</span>
-              )}
-            </div>
-            <div
-              className="h-1.5 w-full rounded-full overflow-hidden"
-              style={{ backgroundColor: "var(--md-surface-container-highest)" }}
-            >
-              <div
-                className="h-full rounded-full transition-all duration-200"
-                style={{
-                  width: `${progress.percent ?? 60}%`,
-                  backgroundColor: "var(--md-primary)",
-                }}
-              />
-            </div>
-          </div>
-        )}
+        {/* 底部全局进度条（独立订阅避免驱动 App 整树重渲染） */}
+        <ProgressBanner />
       </main>
 
       <SqlConsoleDrawer />
@@ -352,10 +380,12 @@ export const App: React.FC = () => {
 
       {/* 业务弹窗 */}
       {activeModal === "vlookup" && <VlookupModal />}
+      {activeModal === "merge" && <MergeSheetsModal />}
       {activeModal === "dedup" && <DedupModal />}
       {activeModal === "export" && <ExportModal />}
       {activeModal === "reload" && <ReloadImportModal />}
       {activeModal === "findReplace" && <FindReplaceModal />}
+      {activeModal === "about" && <AboutModal />}
       {activeModal === "closeConfirm" && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div
@@ -394,7 +424,7 @@ export const App: React.FC = () => {
                 className="px-5 h-9 rounded-full text-[13px] font-semibold cursor-pointer hover:brightness-105"
                 style={{
                   backgroundColor: "var(--md-error)",
-                  color: "#ffffff",
+                  color: "var(--md-on-error)",
                 }}
               >
                 确认退出
@@ -406,36 +436,8 @@ export const App: React.FC = () => {
 
       <ConfirmHeavyOpModal />
 
-      {/* Toast 提示栈（支持长错误信息自动换行、滚动与选中复制） */}
-      <div className="fixed bottom-12 right-4 z-50 space-y-2 max-w-lg">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className="flex items-start justify-between gap-3 px-4 py-2.5 rounded-2xl border shadow-lg text-[13px]"
-            style={{
-              backgroundColor:
-                t.kind === "error"
-                  ? "var(--md-error-container)"
-                  : t.kind === "success"
-                  ? "var(--md-tertiary-container)"
-                  : "var(--md-surface-container-highest)",
-              color:
-                t.kind === "error" ? "var(--md-on-error-container)" : "var(--md-on-surface)",
-              borderColor: "var(--md-outline-variant)",
-            }}
-          >
-            <span className="min-w-0 flex-1 leading-relaxed break-words whitespace-pre-wrap max-h-48 overflow-y-auto select-text">
-              {t.message}
-            </span>
-            <button
-              onClick={() => dismissToast(t.id)}
-              className="opacity-70 hover:opacity-100 cursor-pointer shrink-0 mt-0.5"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        ))}
-      </div>
+      {/* Toast 提示栈（独立订阅 + 支持长错误信息自动换行、滚动与选中复制） */}
+      <ToastStack />
     </div>
   );
 };

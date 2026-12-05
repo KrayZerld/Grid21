@@ -10,10 +10,12 @@ import type {
 export type ModalKind =
   | null
   | "vlookup"
+  | "merge"
   | "dedup"
   | "export"
   | "reload"
   | "findReplace"
+  | "about"
   | "closeConfirm";
 
 export interface HeavyOpPrompt {
@@ -50,6 +52,7 @@ interface WorkspaceStore {
   activeModal: ModalKind;
   heavyOpPrompt: HeavyOpPrompt | null;
   progress: ProgressPayload | null;
+  progressTasks: Record<string, ProgressPayload>;
   toasts: ToastItem[];
   scrollRequest: { row: number; col: number; seq: number } | null;
 
@@ -73,9 +76,30 @@ interface WorkspaceStore {
   setActiveModal: (modal: ModalKind) => void;
   setHeavyOpPrompt: (prompt: HeavyOpPrompt | null) => void;
   setProgress: (progress: ProgressPayload | null) => void;
+  handleProgressEvent: (payload: ProgressPayload) => void;
   pushToast: (kind: ToastItem["kind"], message: string) => void;
   dismissToast: (id: string) => void;
   requestScrollTo: (row: number, col: number) => void;
+}
+
+/** 保留前端已手动调整的列宽，避免后端返回的默认 width(140) 在每次编辑/排序后冲毁列宽 */
+function mergePreservedColumnWidths(prevSheets: SheetMeta[], incoming: SheetMeta): SheetMeta {
+  const prev = prevSheets.find((s) => s.sheetId === incoming.sheetId);
+  if (!prev) return incoming;
+  const widthMap = new Map<string, number>();
+  for (const col of prev.columns) {
+    widthMap.set(col.colId, col.width);
+  }
+  let changed = false;
+  const mergedCols = incoming.columns.map((col) => {
+    const saved = widthMap.get(col.colId);
+    if (saved !== undefined && saved !== col.width) {
+      changed = true;
+      return { ...col, width: saved };
+    }
+    return col;
+  });
+  return changed ? { ...incoming, columns: mergedCols } : incoming;
 }
 
 export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
@@ -101,19 +125,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   activeModal: null,
   heavyOpPrompt: null,
   progress: null,
+  progressTasks: {},
   toasts: [],
   scrollRequest: null,
 
   setSheets: (sheets, activateId) =>
     set((state) => {
+      const mergedSheets = sheets.map((s) => mergePreservedColumnWidths(state.sheets, s));
       let nextActive = activateId !== undefined ? activateId : state.activeSheetId;
-      if (nextActive && !sheets.some((s) => s.sheetId === nextActive)) {
-        nextActive = sheets.length > 0 ? sheets[sheets.length - 1].sheetId : null;
-      } else if (!nextActive && sheets.length > 0) {
-        nextActive = sheets[0].sheetId;
+      if (nextActive && !mergedSheets.some((s) => s.sheetId === nextActive)) {
+        nextActive = mergedSheets.length > 0 ? mergedSheets[mergedSheets.length - 1].sheetId : null;
+      } else if (!nextActive && mergedSheets.length > 0) {
+        nextActive = mergedSheets[0].sheetId;
       }
       return {
-        sheets,
+        sheets: mergedSheets,
         activeSheetId: nextActive,
         gridVersion: state.gridVersion + 1,
       };
@@ -121,14 +147,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
 
   upsertSheet: (sheet, activate = false) =>
     set((state) => {
-      const idx = state.sheets.findIndex((s) => s.sheetId === sheet.sheetId);
+      const merged = mergePreservedColumnWidths(state.sheets, sheet);
+      const idx = state.sheets.findIndex((s) => s.sheetId === merged.sheetId);
       const next =
         idx >= 0
-          ? state.sheets.map((s, i) => (i === idx ? sheet : s))
-          : [...state.sheets, sheet];
+          ? state.sheets.map((s, i) => (i === idx ? merged : s))
+          : [...state.sheets, merged];
       return {
         sheets: next,
-        activeSheetId: activate ? sheet.sheetId : state.activeSheetId ?? sheet.sheetId,
+        activeSheetId: activate ? merged.sheetId : state.activeSheetId ?? merged.sheetId,
         gridVersion: state.gridVersion + 1,
       };
     }),
@@ -173,7 +200,31 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     set({ sqlDrawerHeight: Math.max(160, Math.min(540, sqlDrawerHeight)) }),
   setActiveModal: (activeModal) => set({ activeModal }),
   setHeavyOpPrompt: (heavyOpPrompt) => set({ heavyOpPrompt }),
-  setProgress: (progress) => set({ progress }),
+  setProgress: (progress) =>
+    set({
+      progress,
+      progressTasks: progress ? { [progress.taskId]: progress } : {},
+    }),
+
+  handleProgressEvent: (payload) =>
+    set((state) => {
+      const nextTasks = { ...state.progressTasks };
+      if (payload.done) {
+        delete nextTasks[payload.taskId];
+      } else {
+        nextTasks[payload.taskId] = payload;
+      }
+      const remaining = Object.values(nextTasks);
+      const active = payload.done
+        ? remaining.length > 0
+          ? remaining[remaining.length - 1]
+          : null
+        : payload;
+      return {
+        progressTasks: nextTasks,
+        progress: active,
+      };
+    }),
 
   pushToast: (kind, message) => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

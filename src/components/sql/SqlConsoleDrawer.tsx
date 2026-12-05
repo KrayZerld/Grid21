@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { EditorState } from "@codemirror/state";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap } from "@codemirror/commands";
 import { sql, StandardSQL } from "@codemirror/lang-sql";
@@ -7,8 +7,11 @@ import { autocompletion } from "@codemirror/autocomplete";
 import { oneDark } from "@codemirror/theme-one-dark";
 import {
   BookmarkPlus,
+  ChevronDown,
+  ChevronRight,
   Database,
   Play,
+  Save,
   Square,
   Trash2,
 } from "lucide-react";
@@ -18,25 +21,34 @@ import { formatError, type SqlSnippet } from "../../types/grid";
 import { Tooltip } from "../common/Tooltip";
 
 export const SqlConsoleDrawer: React.FC = () => {
-  const {
-    sheets,
-    sqlDrawerOpen,
-    setSqlDrawerOpen,
-    sqlDrawerHeight,
-    setSqlDrawerHeight,
-    upsertSheet,
-    pushToast,
-    resolvedTheme,
-  } = useWorkspaceStore();
+  const sheets = useWorkspaceStore((s) => s.sheets);
+  const sqlDrawerOpen = useWorkspaceStore((s) => s.sqlDrawerOpen);
+  const setSqlDrawerOpen = useWorkspaceStore((s) => s.setSqlDrawerOpen);
+  const sqlDrawerHeight = useWorkspaceStore((s) => s.sqlDrawerHeight);
+  const setSqlDrawerHeight = useWorkspaceStore((s) => s.setSqlDrawerHeight);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
+  const resolvedTheme = useWorkspaceStore((s) => s.resolvedTheme);
 
   const editorMountRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const schemaCompRef = useRef(new Compartment());
+  const themeCompRef = useRef(new Compartment());
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const runningRef = useRef(false);
   const [sqlText, setSqlText] = useState("SELECT * FROM ");
+  const sqlTextRef = useRef(sqlText);
+  sqlTextRef.current = sqlText;
   const [running, setRunning] = useState(false);
   const [statusLine, setStatusLine] = useState<string>("就绪");
   const [snippets, setSnippets] = useState<SqlSnippet[]>([]);
   const [snippetName, setSnippetName] = useState("");
   const [showSnippets, setShowSnippets] = useState(false);
+  const [collapsedSheets, setCollapsedSheets] = useState<Record<string, boolean>>({});
+
+  const toggleSheetCollapse = (sheetId: string) => {
+    setCollapsedSheets((prev) => ({ ...prev, [sheetId]: !prev[sheetId] }));
+  };
 
   // 关闭所有表时自动收起 SQL 控制台
   useEffect(() => {
@@ -56,7 +68,7 @@ export const SqlConsoleDrawer: React.FC = () => {
   // 自动将第一张表名预填到初始示例 SQL
   useEffect(() => {
     if (sheets.length > 0 && sqlText.trim() === "SELECT * FROM") {
-      const next = `SELECT * FROM "${sheets[0].alias}" LIMIT 1000;`;
+      const next = `SELECT * FROM "${sheets[0].alias}";`;
       setSqlText(next);
       if (viewRef.current) {
         viewRef.current.dispatch({
@@ -71,6 +83,7 @@ export const SqlConsoleDrawer: React.FC = () => {
   const runSqlRef = useRef<() => void>(() => {});
 
   const handleRun = async () => {
+    if (runningRef.current) return;
     const view = viewRef.current;
     const raw = view
       ? (() => {
@@ -78,13 +91,14 @@ export const SqlConsoleDrawer: React.FC = () => {
           if (!sel.empty) return view.state.sliceDoc(sel.from, sel.to);
           return view.state.doc.toString();
         })()
-      : sqlText;
+      : sqlTextRef.current;
 
     if (!raw.trim()) {
       pushToast("warning", "请输入 SQL 查询语句");
       return;
     }
 
+    runningRef.current = true;
     setRunning(true);
     setStatusLine("正在独立线程中执行查询...");
     try {
@@ -101,6 +115,7 @@ export const SqlConsoleDrawer: React.FC = () => {
       setStatusLine(`错误：${err.message}`);
       pushToast("error", err.message);
     } finally {
+      runningRef.current = false;
       setRunning(false);
     }
   };
@@ -115,14 +130,27 @@ export const SqlConsoleDrawer: React.FC = () => {
     }
   };
 
-  // 构建 CodeMirror 6 SQL 编辑器（注入当前工作区全部表名与列名自动补全）
-  useEffect(() => {
-    if (!sqlDrawerOpen || !editorMountRef.current) return;
+  // 仅基于表名和列名构建稳定的 schema 签名，避免编辑单元格/拖列宽触发无意义更新
+  const schemaSignature = useMemo(
+    () => sheets.map((s) => `${s.alias}:${s.columns.map((c) => c.name).join(",")}`).join("|"),
+    [sheets]
+  );
 
+  const sqlSchema = useMemo(() => {
     const schema: Record<string, string[]> = {};
     for (const s of sheets) {
       schema[s.alias] = s.columns.map((c) => c.name);
     }
+    return schema;
+  }, [schemaSignature]);
+  const sqlSchemaRef = useRef(sqlSchema);
+  sqlSchemaRef.current = sqlSchema;
+  const isDarkRef = useRef(isDark);
+  isDarkRef.current = isDark;
+
+  // 仅在抽屉开关时创建/销毁 CodeMirror 6 实例，绝不因 sheets/theme 变动毁掉光标与撤销栈
+  useEffect(() => {
+    if (!sqlDrawerOpen || !editorMountRef.current) return;
 
     const extensions = [
       keymap.of([
@@ -135,11 +163,14 @@ export const SqlConsoleDrawer: React.FC = () => {
         },
         ...defaultKeymap,
       ]),
-      sql({
-        dialect: StandardSQL,
-        schema,
-        upperCaseKeywords: true,
-      }),
+      schemaCompRef.current.of(
+        sql({
+          dialect: StandardSQL,
+          schema: sqlSchemaRef.current,
+          upperCaseKeywords: true,
+        })
+      ),
+      themeCompRef.current.of(isDarkRef.current ? oneDark : []),
       autocompletion(),
       EditorView.lineWrapping,
       EditorView.updateListener.of((u) => {
@@ -157,10 +188,8 @@ export const SqlConsoleDrawer: React.FC = () => {
       }),
     ];
 
-    if (isDark) extensions.push(oneDark);
-
     const state = EditorState.create({
-      doc: sqlText,
+      doc: sqlTextRef.current,
       extensions,
     });
     const view = new EditorView({
@@ -173,7 +202,37 @@ export const SqlConsoleDrawer: React.FC = () => {
       view.destroy();
       viewRef.current = null;
     };
-  }, [sqlDrawerOpen, sheets, isDark]);
+  }, [sqlDrawerOpen]);
+
+  // 表结构变化时通过 Compartment 动态热更新补全 Schema（保留编辑状态与撤销历史）
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: schemaCompRef.current.reconfigure(
+        sql({
+          dialect: StandardSQL,
+          schema: sqlSchema,
+          upperCaseKeywords: true,
+        })
+      ),
+    });
+  }, [sqlSchema]);
+
+  // 深浅主题切换时通过 Compartment 热更新主题
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: themeCompRef.current.reconfigure(isDark ? oneDark : []),
+    });
+  }, [isDark]);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+    };
+  }, []);
 
   const insertIdentifier = (text: string) => {
     const view = viewRef.current;
@@ -208,17 +267,20 @@ export const SqlConsoleDrawer: React.FC = () => {
 
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
+    resizeCleanupRef.current?.();
     const startY = e.clientY;
     const startH = sqlDrawerHeight;
     const onMove = (ev: MouseEvent) => {
       setSqlDrawerHeight(startH + (startY - ev.clientY));
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("mouseup", cleanup);
+      if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null;
     };
+    resizeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", cleanup);
   };
 
   if (!sqlDrawerOpen) return null;
@@ -251,7 +313,7 @@ export const SqlConsoleDrawer: React.FC = () => {
                 className="inline-flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer"
                 style={{
                   backgroundColor: "var(--md-error)",
-                  color: "#ffffff",
+                  color: "var(--md-on-error)",
                 }}
               >
                 <Square className="w-3.5 h-3.5" />
@@ -278,13 +340,14 @@ export const SqlConsoleDrawer: React.FC = () => {
             <button
               onClick={handleRun}
               disabled={running}
-              className="inline-flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer disabled:opacity-50 hover:brightness-105 transition-all"
+              className="inline-flex items-center justify-center gap-1.5 px-3 h-7 rounded-full text-xs font-medium cursor-pointer disabled:opacity-50 hover:brightness-105 transition-all"
               style={{
                 backgroundColor: "var(--md-primary)",
                 color: "var(--md-on-primary)",
               }}
             >
-              <Play className="w-3.5 h-3.5" />
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>运行</span>
             </button>
           </Tooltip>
         </div>
@@ -299,27 +362,31 @@ export const SqlConsoleDrawer: React.FC = () => {
           {showSnippets ? (
             <div className="space-y-2">
               <div className="font-semibold text-xs opacity-75">本地 SQL 收藏</div>
-              <div className="flex gap-1">
+              <div className="flex items-center gap-1">
                 <input
                   value={snippetName}
                   onChange={(e) => setSnippetName(e.target.value)}
                   placeholder="片段名称"
-                  className="flex-1 min-w-0 rounded border px-2 py-1 text-xs"
+                  className="flex-1 min-w-0 h-7 rounded-lg border px-2 text-xs"
                   style={{
                     backgroundColor: "var(--md-surface-container-lowest)",
                     borderColor: "var(--md-outline-variant)",
                   }}
                 />
-                <button
-                  onClick={handleSaveSnippet}
-                  className="px-2.5 rounded cursor-pointer text-xs font-medium"
-                  style={{
-                    backgroundColor: "var(--md-primary-container)",
-                    color: "var(--md-on-primary-container)",
-                  }}
-                >
-                  存
-                </button>
+                <Tooltip label="保存当前 SQL" side="top">
+                  <button
+                    type="button"
+                    onClick={handleSaveSnippet}
+                    aria-label="保存当前 SQL"
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer shrink-0 hover:brightness-95 transition-all"
+                    style={{
+                      backgroundColor: "var(--md-primary-container)",
+                      color: "var(--md-on-primary-container)",
+                    }}
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                  </button>
+                </Tooltip>
               </div>
               {snippets.map((sn) => (
                 <div
@@ -343,8 +410,12 @@ export const SqlConsoleDrawer: React.FC = () => {
                   <button
                     onClick={async (e) => {
                       e.stopPropagation();
-                      const next = await api.deleteSqlSnippet(sn.id);
-                      setSnippets(next);
+                      try {
+                        const next = await api.deleteSqlSnippet(sn.id);
+                        setSnippets(next);
+                      } catch (err) {
+                        pushToast("error", formatError(err).message);
+                      }
                     }}
                     className="opacity-60 hover:opacity-100 cursor-pointer"
                   >
@@ -356,34 +427,60 @@ export const SqlConsoleDrawer: React.FC = () => {
           ) : sheets.length === 0 ? (
             <div className="opacity-55 p-2 text-xs">打开表后，这里将展示所有可查询的表与列</div>
           ) : (
-            sheets.map((s) => (
-              <div key={s.sheetId} className="space-y-0.5">
-                <button
-                  onClick={() => insertIdentifier(s.alias)}
-                  className="w-full flex items-center gap-1.5 px-2 py-1 rounded-md font-semibold text-left hover:opacity-80 cursor-pointer"
-                  style={{ backgroundColor: "var(--md-surface-container-high)" }}
-                  title="点击插入表名"
-                >
-                  <Database className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{s.alias}</span>
-                </button>
-                <div className="pl-2.5 space-y-0.5">
-                  {s.columns.map((c) => (
+            sheets.map((s) => {
+              const collapsed = Boolean(collapsedSheets[s.sheetId]);
+              return (
+                <div key={s.sheetId} className="space-y-0.5">
+                  <div
+                    className="flex items-center rounded-md overflow-hidden"
+                    style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                  >
                     <button
-                      key={c.colId}
-                      onClick={() => insertIdentifier(c.name)}
-                      className="w-full flex items-center justify-between gap-1.5 px-1.5 py-1 rounded hover:bg-[var(--md-primary-container)]/40 text-left cursor-pointer"
-                      title="点击插入列名"
+                      type="button"
+                      onClick={() => toggleSheetCollapse(s.sheetId)}
+                      className="inline-flex items-center justify-center w-6 h-7 shrink-0 hover:bg-[var(--md-surface-container-highest)] cursor-pointer transition-colors"
+                      title={collapsed ? "展开字段列表" : "折叠字段列表"}
+                      aria-label={collapsed ? `展开 ${s.alias} 字段列表` : `折叠 ${s.alias} 字段列表`}
                     >
-                      <span className="truncate">{c.name}</span>
-                      <span className="text-[11px] font-mono opacity-60 shrink-0">
-                        {c.dataType}
+                      {collapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5 opacity-75" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 opacity-75" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertIdentifier(s.alias)}
+                      className="flex-1 min-w-0 flex items-center gap-1.5 pr-2 py-1 font-semibold text-left hover:opacity-80 cursor-pointer"
+                      title="点击插入表名"
+                    >
+                      <Database className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{s.alias}</span>
+                      <span className="ml-auto text-[10px] font-mono opacity-55 shrink-0">
+                        {s.columns.length}
                       </span>
                     </button>
-                  ))}
+                  </div>
+                  {!collapsed && (
+                    <div className="pl-2.5 space-y-0.5">
+                      {s.columns.map((c) => (
+                        <button
+                          key={c.colId}
+                          onClick={() => insertIdentifier(c.name)}
+                          className="w-full flex items-center justify-between gap-1.5 px-1.5 py-1 rounded hover:bg-[var(--md-primary-container)]/40 text-left cursor-pointer"
+                          title="点击插入列名"
+                        >
+                          <span className="truncate">{c.name}</span>
+                          <span className="text-[11px] font-mono opacity-60 shrink-0">
+                            {c.dataType}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </aside>
 
@@ -402,7 +499,7 @@ export const SqlConsoleDrawer: React.FC = () => {
           color: statusLine.startsWith("错误") ? "var(--md-error)" : "var(--md-on-surface-variant)",
         }}
       >
-        <span className="truncate">{statusLine}</span>
+        <span className="truncate select-text">{statusLine}</span>
       </div>
     </section>
   );
