@@ -50,7 +50,7 @@ export const FloatingEditor: React.FC<FloatingEditorProps> = ({
           onCancel();
         }
       }}
-      className="absolute z-30 px-2 text-[13.5px] outline-none shadow-md"
+      className="absolute z-30 px-2 text-[13px] outline-none"
       style={{
         left: x,
         top: y,
@@ -58,8 +58,9 @@ export const FloatingEditor: React.FC<FloatingEditorProps> = ({
         height,
         backgroundColor: "var(--md-surface-container-lowest)",
         color: "var(--md-on-surface)",
-        border: "2px solid var(--md-primary)",
-        borderRadius: 4,
+        border: "1.5px solid var(--md-primary)",
+        boxShadow: "0 0 0 2px var(--g21-focus-ring), 0 6px 16px -6px rgba(28,26,23,0.22)",
+        borderRadius: 3,
       }}
     />
   );

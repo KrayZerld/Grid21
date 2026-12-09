@@ -194,10 +194,7 @@ where
         inner.conn.try_clone()?
     };
 
-    let staged_phys = format!(
-        "__phys_xlsx_{}",
-        &Uuid::new_v4().simple().to_string()[..10]
-    );
+    let staged_phys = format!("__phys_xlsx_{}", &Uuid::new_v4().simple().to_string()[..10]);
     let mut phys_guard = TempTableGuard::new(&work_conn, staged_phys);
 
     let mut col_defs = Vec::with_capacity(columns.len() + 1);

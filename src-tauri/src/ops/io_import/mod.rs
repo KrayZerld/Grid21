@@ -58,7 +58,10 @@ where
 {
     let path = Path::new(file_path);
     if !path.exists() {
-        return Err(GridError::InvalidArgument(format!("文件不存在: {}", file_path)));
+        return Err(GridError::InvalidArgument(format!(
+            "文件不存在: {}",
+            file_path
+        )));
     }
     let ext = path
         .extension()

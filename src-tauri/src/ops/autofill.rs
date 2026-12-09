@@ -3,11 +3,12 @@ use std::sync::OnceLock;
 use chrono::{Datelike, Duration, NaiveDate};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::core::delta::{read_current_col_range, CellChange, UndoEntry};
 use crate::core::error::{GridError, GridResult};
 use crate::core::types::{quote_ident, quote_str, ColumnMeta, ColumnType, SheetMeta};
-use crate::core::workspace::WorkspaceManager;
+use crate::core::workspace::{TempTableGuard, WorkspaceManager};
 
 pub use crate::ops::formula::translate_column_formula;
 
@@ -43,8 +44,15 @@ pub struct AutofillResult {
 enum FillPattern {
     Formula(String),
     CopyCycle(Vec<Option<String>>),
-    NumericInt { base: i64, step: i64 },
-    NumericFloat { base: f64, step: f64, decimals: usize },
+    NumericInt {
+        base: i64,
+        step: i64,
+    },
+    NumericFloat {
+        base: f64,
+        step: f64,
+        decimals: usize,
+    },
     PrefixNumber {
         prefix: String,
         suffix: String,
@@ -52,8 +60,14 @@ enum FillPattern {
         step: i64,
         width: usize,
     },
-    DateDays { base: NaiveDate, step_days: i64 },
-    DateMonths { base: NaiveDate, step_months: i32 },
+    DateDays {
+        base: NaiveDate,
+        step_days: i64,
+    },
+    DateMonths {
+        base: NaiveDate,
+        step_months: i32,
+    },
 }
 
 fn parse_prefix_number(s: &str) -> Option<(String, i64, usize, String)> {
@@ -85,7 +99,10 @@ fn detect_pattern(
 ) -> GridResult<(FillPattern, String)> {
     if let Some(expr) = formula_expr.filter(|s| s.trim().starts_with('=')) {
         let sql = translate_column_formula(expr, columns)?;
-        return Ok((FillPattern::Formula(sql), format!("列级公式 {}", expr.trim())));
+        return Ok((
+            FillPattern::Formula(sql),
+            format!("列级公式 {}", expr.trim()),
+        ));
     }
 
     if samples.is_empty() {
@@ -93,7 +110,11 @@ fn detect_pattern(
     }
 
     if samples.len() == 1 {
-        let Some(s) = samples[0].as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(s) = samples[0]
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
             return Ok((FillPattern::CopyCycle(samples.to_vec()), "复制空值".into()));
         };
         if force_increment {
@@ -146,7 +167,10 @@ fn detect_pattern(
                 .collect::<Result<Vec<_>, _>>()
             {
                 if let Some(step) = ints[1].checked_sub(ints[0]) {
-                    if ints.windows(2).all(|w| w[1].checked_sub(w[0]) == Some(step)) {
+                    if ints
+                        .windows(2)
+                        .all(|w| w[1].checked_sub(w[0]) == Some(step))
+                    {
                         return Ok((
                             FillPattern::NumericInt {
                                 base: ints[0],
@@ -203,15 +227,27 @@ fn detect_pattern(
                         format!("日期按天递增 ({:+} 天)", day_step),
                     ));
                 }
-                let m0 = dates[0].year().saturating_mul(12).saturating_add(dates[0].month0() as i32);
-                let m1 = dates[1].year().saturating_mul(12).saturating_add(dates[1].month0() as i32);
+                let m0 = dates[0]
+                    .year()
+                    .saturating_mul(12)
+                    .saturating_add(dates[0].month0() as i32);
+                let m1 = dates[1]
+                    .year()
+                    .saturating_mul(12)
+                    .saturating_add(dates[1].month0() as i32);
                 let month_step = m1.saturating_sub(m0);
                 let same_day = dates.iter().all(|d| d.day() == dates[0].day());
                 if same_day
                     && month_step != 0
                     && dates.windows(2).all(|w| {
-                        let a = w[0].year().saturating_mul(12).saturating_add(w[0].month0() as i32);
-                        let b = w[1].year().saturating_mul(12).saturating_add(w[1].month0() as i32);
+                        let a = w[0]
+                            .year()
+                            .saturating_mul(12)
+                            .saturating_add(w[0].month0() as i32);
+                        let b = w[1]
+                            .year()
+                            .saturating_mul(12)
+                            .saturating_add(w[1].month0() as i32);
                         b.saturating_sub(a) == month_step
                     })
                 {
@@ -256,11 +292,17 @@ fn detect_pattern(
         }
     }
 
-    Ok((FillPattern::CopyCycle(samples.to_vec()), "序列循环复制".into()))
+    Ok((
+        FillPattern::CopyCycle(samples.to_vec()),
+        "序列循环复制".into(),
+    ))
 }
 
 fn add_months(base: NaiveDate, months: i32) -> Option<NaiveDate> {
-    let base_m = base.year().checked_mul(12)?.checked_add(base.month0() as i32)?;
+    let base_m = base
+        .year()
+        .checked_mul(12)?
+        .checked_add(base.month0() as i32)?;
     let total_m = base_m.checked_add(months)?;
     let year = total_m.div_euclid(12);
     let month = total_m.rem_euclid(12) as u32 + 1;
@@ -358,7 +400,10 @@ fn pattern_to_duckdb_expr(
     let raw_expr = match pattern {
         FillPattern::Formula(sql) => format!("({})", sql),
         FillPattern::NumericInt { base, step } => {
-            format!("({}::BIGINT + (__rid - {}::BIGINT) * {}::BIGINT)", base, src_start_rid, step)
+            format!(
+                "({}::BIGINT + (__rid - {}::BIGINT) * {}::BIGINT)",
+                base, src_start_rid, step
+            )
         }
         FillPattern::NumericFloat {
             base,
@@ -377,7 +422,10 @@ fn pattern_to_duckdb_expr(
             step,
             width,
         } => {
-            let num_expr = format!("({}::BIGINT + (__rid - {}::BIGINT) * {}::BIGINT)", base, src_start_rid, step);
+            let num_expr = format!(
+                "({}::BIGINT + (__rid - {}::BIGINT) * {}::BIGINT)",
+                base, src_start_rid, step
+            );
             // 修复 lpad 截断 Bug：仅当非负且实际位数 < width 时左补零，超过位宽（如 099 -> 1000）绝不截断
             let formatted = if *width > 0 {
                 format!(
@@ -561,23 +609,42 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
         inner.bump_revision(&req.sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, &req.sheet_id);
     } else {
-        // 百万行向量化路径（或列级表达式）：先 Flush Delta，再在事务内单条 DuckDB UPDATE 一步完成
+        // 百万行向量化路径（或列级表达式）：短锁 Flush + 克隆独立连接无锁重建暂存表 + 乐观修订号事务原子切换
         WorkspaceManager::flush_sheet_inner(&mut inner, &req.sheet_id)?;
+        let src_rev = inner.sheet_revision(&req.sheet_id);
+        let work_conn = inner.conn.try_clone()?;
+        drop(inner);
+
         let expr_sql = pattern_to_duckdb_expr(&pattern, src_start, col.data_type);
-        let update_sql = format!(
-            "BEGIN TRANSACTION;
-             UPDATE {phys}
-             SET {col} = {expr}
-             WHERE __rid BETWEEN {s} AND {e};
-             COMMIT;",
-            phys = quote_ident(&phys),
-            col = quote_ident(&col.col_id),
-            expr = expr_sql,
-            s = fill_start,
-            e = fill_end
+        let mut select_cols = Vec::with_capacity(meta.columns.len() + 1);
+        select_cols.push("__rid".to_string());
+        for c in &meta.columns {
+            let cid = quote_ident(&c.col_id);
+            if c.col_id == col.col_id {
+                select_cols.push(format!(
+                    "CASE WHEN __rid BETWEEN {s} AND {e} THEN {expr} ELSE {cid} END AS {cid}",
+                    s = fill_start,
+                    e = fill_end,
+                    expr = expr_sql,
+                    cid = cid
+                ));
+            } else {
+                select_cols.push(cid);
+            }
+        }
+
+        let stage_tbl = format!(
+            "__g21_afstage_{}",
+            &Uuid::new_v4().simple().to_string()[..10]
         );
-        if let Err(e) = inner.conn.execute_batch(&update_sql) {
-            let _ = inner.conn.execute_batch("ROLLBACK;");
+        let mut stage_guard = TempTableGuard::new(&work_conn, stage_tbl);
+        let build_sql = format!(
+            "CREATE TABLE {stage} AS SELECT {cols} FROM {phys};",
+            stage = quote_ident(stage_guard.name()),
+            cols = select_cols.join(", "),
+            phys = quote_ident(&phys)
+        );
+        if let Err(e) = work_conn.execute_batch(&build_sql) {
             let err_msg = e.to_string();
             let lower = err_msg.to_ascii_lowercase();
             if lower.contains("conversion")
@@ -593,14 +660,58 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
             return Err(GridError::DuckDb(e));
         }
 
-        if let Some(d) = inner.deltas.get_mut(&req.sheet_id) {
-            d.clear_history();
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+        inner.verify_revision(&req.sheet_id, src_rev)?;
+        let idx = inner
+            .sheets
+            .iter()
+            .position(|s| s.sheet_id == req.sheet_id)
+            .ok_or_else(|| GridError::SheetNotFound(req.sheet_id.clone()))?;
+        let current_alias = inner.sheets[idx].alias.clone();
+
+        let mut candidate = inner.sheets[idx].clone();
+        candidate.is_dirty = true;
+        candidate.can_undo = false;
+        candidate.can_redo = false;
+
+        let tx_res: GridResult<()> = (|| {
+            inner.conn.execute_batch("BEGIN TRANSACTION;")?;
+            inner.conn.execute_batch(&format!(
+                "DROP VIEW IF EXISTS {alias};
+                 DROP TABLE {phys};
+                 ALTER TABLE {stage} RENAME TO {phys};",
+                alias = quote_ident(&current_alias),
+                phys = quote_ident(&phys),
+                stage = quote_ident(stage_guard.name())
+            ))?;
+            WorkspaceManager::sync_sheet_view(&inner.conn, &candidate)?;
+            inner.conn.execute_batch("COMMIT;")?;
+            Ok(())
+        })();
+        if let Err(err) = tx_res {
+            let _ = inner.conn.execute_batch("ROLLBACK;");
+            return Err(err);
         }
-        if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == req.sheet_id) {
-            m.is_dirty = true;
+
+        stage_guard.disarm();
+        inner.sheets[idx] = candidate.clone();
+        if let Some(d) = inner.deltas.get_mut(&req.sheet_id) {
+            d.pending.clear();
+            d.clear_history();
         }
         inner.bump_revision(&req.sheet_id);
         WorkspaceManager::sync_undo_flags(&mut inner, &req.sheet_id);
+
+        return Ok(AutofillResult {
+            sheet: candidate,
+            filled_rows,
+            pattern_desc,
+            used_vectorized_sql: true,
+            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        });
     }
 
     let updated = inner

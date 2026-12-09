@@ -1,6 +1,6 @@
 {
   "name": "grid21",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -17,15 +17,10 @@
     "tauri:build": "tauri build --no-bundle"
   },
   "dependencies": {
-    "@codemirror/autocomplete": "^6.18.6",
-    "@codemirror/commands": "^6.8.0",
-    "@codemirror/lang-sql": "^6.8.0",
-    "@codemirror/state": "^6.5.2",
-    "@codemirror/theme-one-dark": "^6.1.2",
-    "@codemirror/view": "^6.36.4",
     "@tauri-apps/api": "~2.12.0",
     "@tauri-apps/plugin-dialog": "~2.8.0",
     "lucide-react": "^0.475.0",
+    "monaco-editor": "^0.58.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zustand": "^5.0.3"

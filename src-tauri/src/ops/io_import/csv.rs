@@ -36,12 +36,20 @@ fn peek_csv_header_names(
     let mut line = String::new();
     for _ in 0..skip_rows {
         line.clear();
-        if reader.by_ref().take(MAX_HEADER_LINE_BYTES).read_line(&mut line)? == 0 {
+        if reader
+            .by_ref()
+            .take(MAX_HEADER_LINE_BYTES)
+            .read_line(&mut line)?
+            == 0
+        {
             break;
         }
     }
     line.clear();
-    let n = reader.by_ref().take(MAX_HEADER_LINE_BYTES).read_line(&mut line)?;
+    let n = reader
+        .by_ref()
+        .take(MAX_HEADER_LINE_BYTES)
+        .read_line(&mut line)?;
     if n == 0 {
         return Ok(vec![]);
     }
@@ -208,8 +216,7 @@ where
     let mut temp_files: Vec<PathBuf> = Vec::new();
     let initial_temp = if needs_transcode {
         on_progress("transcode", Some(20.0), "正在流式转码并清洗为 UTF-8...");
-        let (p, had_err) =
-            transcode_to_temp_utf8(src_path, &spec.encoding, &ws.session.spill_dir)?;
+        let (p, had_err) = transcode_to_temp_utf8(src_path, &spec.encoding, &ws.session.spill_dir)?;
         if had_err {
             warnings.push(format!(
                 "按 {} 解码时检测到少量非法字节，已替换为占位字符",
@@ -337,10 +344,7 @@ where
             Err(err_opt.unwrap_or(duckdb::Error::InvalidQuery))
         };
 
-        let mut active_disk_path = initial_temp
-            .as_deref()
-            .unwrap_or(src_path)
-            .to_path_buf();
+        let mut active_disk_path = initial_temp.as_deref().unwrap_or(src_path).to_path_buf();
 
         // Stage 2: 无引号 + 显式表头 Schema 绕过 DuckDB sniffer
         if last_err.is_some() {
@@ -395,7 +399,11 @@ where
                 } else {
                     "utf8"
                 };
-                on_progress("transcode", Some(55.0), "检测到非常规字节，正在流式清洗后重试...");
+                on_progress(
+                    "transcode",
+                    Some(55.0),
+                    "检测到非常规字节，正在流式清洗后重试...",
+                );
                 let (sanitized, had_err) =
                     transcode_to_temp_utf8(src_path, fallback_enc, &ws.session.spill_dir)?;
                 if had_err {
@@ -452,7 +460,11 @@ where
 
         // Stage 4: 极端脏行自动容错兜底，但强制精确统计丢弃行数并生成显式 Warning 上报前端
         if last_err.is_some() && !spec.ignore_errors {
-            on_progress("load", Some(70.0), "检测到极端错列脏行，启用容错模式并统计跳过行数...");
+            on_progress(
+                "load",
+                Some(70.0),
+                "检测到极端错列脏行，启用容错模式并统计跳过行数...",
+            );
             match try_explicit_schema(&work_conn, &active_disk_path, &read_path, true) {
                 Ok(rej) => {
                     effective_spec.ignore_errors = true;
@@ -493,7 +505,9 @@ where
         drop(stmt);
 
         if raw_col_names.is_empty() {
-            return Err(GridError::InvalidArgument("导入文件为空或无法解析任何列".into()));
+            return Err(GridError::InvalidArgument(
+                "导入文件为空或无法解析任何列".into(),
+            ));
         }
 
         let display_names = ensure_unique_col_names(if spec.has_header {
@@ -508,10 +522,8 @@ where
         let mut select_exprs = Vec::with_capacity(raw_col_names.len() + 1);
         select_exprs.push("(row_number() OVER () - 1)::BIGINT AS __rid".to_string());
 
-        for (idx, (orig_name, disp_name)) in raw_col_names
-            .iter()
-            .zip(display_names.iter())
-            .enumerate()
+        for (idx, (orig_name, disp_name)) in
+            raw_col_names.iter().zip(display_names.iter()).enumerate()
         {
             let col_id = format!("c{}", idx);
             select_exprs.push(format!(
@@ -538,7 +550,10 @@ where
         drop(raw_guard);
 
         let total_rows: u64 = work_conn.query_row(
-            &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(phys_guard.name())),
+            &format!(
+                "SELECT COUNT(*)::UBIGINT FROM {}",
+                quote_ident(phys_guard.name())
+            ),
             [],
             |r| r.get(0),
         )?;

@@ -63,15 +63,6 @@ fn append_rows_locked(
     Ok(inner.sheets[idx].clone())
 }
 
-pub fn append_rows(ws: &WorkspaceManager, sheet_id: &str, count: u64) -> GridResult<SheetMeta> {
-    let mut inner = ws
-        .inner
-        .lock()
-        .map_err(|e| GridError::Internal(e.to_string()))?;
-    WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-    append_rows_locked(&mut inner, sheet_id, count)
-}
-
 /// 删除物理行区间（真正释放主锁的独立连接构建 + 乐观修订号校验 + RAII 临时表守卫 + 事务原子切换）
 pub fn delete_rows(
     ws: &WorkspaceManager,
@@ -109,7 +100,10 @@ pub fn delete_rows(
     };
 
     let phys = WorkspaceManager::phys_table_name(sheet_id);
-    let tmp = format!("__g21_deltmp_{}", &Uuid::new_v4().simple().to_string()[..10]);
+    let tmp = format!(
+        "__g21_deltmp_{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    );
     let col_select = if meta_snapshot.columns.is_empty() {
         String::new()
     } else {
@@ -139,7 +133,10 @@ pub fn delete_rows(
     ))?;
 
     let total_rows: u64 = work_conn.query_row(
-        &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(tmp_guard.name())),
+        &format!(
+            "SELECT COUNT(*)::UBIGINT FROM {}",
+            quote_ident(tmp_guard.name())
+        ),
         [],
         |r| r.get(0),
     )?;
@@ -219,9 +216,8 @@ fn parse_tsv_bounded(tsv: &str) -> GridResult<(Vec<Vec<Option<String>>>, usize)>
     let mut actual_cells = 0usize;
 
     for rec in rdr.records() {
-        let record = rec.map_err(|e| {
-            GridError::InvalidArgument(format!("剪贴板 TSV 格式解析失败: {}", e))
-        })?;
+        let record =
+            rec.map_err(|e| GridError::InvalidArgument(format!("剪贴板 TSV 格式解析失败: {}", e)))?;
         let row_len = record.len().max(1);
         max_cols = max_cols.max(row_len);
         actual_cells = actual_cells.saturating_add(row_len);
@@ -299,8 +295,7 @@ pub fn paste_tsv(
     };
 
     // Phase A：全量类型校验（在追加空行或修改任何 delta 之前，确保校验失败时零副作用）
-    let mut validated_edits: Vec<(u64, String, Option<String>)> =
-        Vec::with_capacity(total_cells);
+    let mut validated_edits: Vec<(u64, String, Option<String>)> = Vec::with_capacity(total_cells);
     for (r_off, row) in parsed_rows.iter().enumerate() {
         let view_row = start_row + r_off as u64;
         for (c_off, val) in row.iter().enumerate() {
@@ -371,8 +366,9 @@ pub fn paste_tsv(
 
         let mut by_col: HashMap<String, Vec<(i64, Option<String>)>> = HashMap::new();
         for (rid, col_id, val) in validated_edits {
-            let rid_i64 = i64::try_from(rid)
-                .map_err(|_| GridError::InvalidArgument(format!("行号 {} 超出 BIGINT 范围", rid)))?;
+            let rid_i64 = i64::try_from(rid).map_err(|_| {
+                GridError::InvalidArgument(format!("行号 {} 超出 BIGINT 范围", rid))
+            })?;
             by_col.entry(col_id).or_default().push((rid_i64, val));
         }
 

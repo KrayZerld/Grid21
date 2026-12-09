@@ -601,7 +601,17 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (editing) return;
+    if (editing || headerMenu) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
     const { focusRow, focusCol } = selection;
     const maxR = Math.max(0, sheet.visibleRows - 1);
     const maxC = Math.max(0, sheet.columns.length - 1);

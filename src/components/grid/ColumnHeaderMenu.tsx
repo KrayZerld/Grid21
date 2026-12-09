@@ -271,18 +271,23 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
   return (
     <div
       className="fixed inset-0 z-40"
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        }
+      }}
       onContextMenu={(e) => e.preventDefault()}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="fixed z-50 w-84 rounded-2xl border shadow-xl overflow-hidden flex flex-col text-[13px]"
+        className="g21-popover fixed z-50 w-84 rounded-[6px] overflow-hidden flex flex-col text-[12.5px]"
         style={{
           left: Math.max(8, clampedX),
           top: Math.max(8, clampedY),
-          backgroundColor: "var(--md-surface-container-low)",
-          borderColor: "var(--md-outline-variant)",
           color: "var(--md-on-surface)",
         }}
       >
@@ -305,9 +310,9 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-full hover:opacity-80 cursor-pointer"
+            className="w-6 h-6 rounded-[4px] flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
@@ -318,17 +323,15 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
         >
           <button
             onClick={() => handleSort("ASC")}
-            className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[13px] font-medium cursor-pointer"
-            style={{ backgroundColor: "var(--md-surface-container-high)" }}
+            className="g21-btn-secondary flex items-center justify-center gap-1.5 py-1.5 rounded-[4px] text-xs font-medium cursor-pointer"
           >
-            <ArrowUpAZ className="w-4 h-4" /> 升序排列
+            <ArrowUpAZ className="w-3.5 h-3.5" /> 升序排列
           </button>
           <button
             onClick={() => handleSort("DESC")}
-            className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[13px] font-medium cursor-pointer"
-            style={{ backgroundColor: "var(--md-surface-container-high)" }}
+            className="g21-btn-secondary flex items-center justify-center gap-1.5 py-1.5 rounded-[4px] text-xs font-medium cursor-pointer"
           >
-            <ArrowDownAZ className="w-4 h-4" /> 降序排列
+            <ArrowDownAZ className="w-3.5 h-3.5" /> 降序排列
           </button>
         </div>
 
@@ -371,11 +374,7 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                   <select
                     value={condKind}
                     onChange={(e) => setCondKind(e.target.value as FilterKind)}
-                    className="rounded-lg border px-2 py-1 text-xs"
-                    style={{
-                      backgroundColor: "var(--md-surface-container-lowest)",
-                      borderColor: "var(--md-outline-variant)",
-                    }}
+                    className="g21-field rounded-[4px] px-2 py-1 text-xs"
                   >
                     <option value="contains">包含</option>
                     <option value="not_contains">不包含</option>
@@ -396,11 +395,7 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                       value={condVal}
                       onChange={(e) => setCondVal(e.target.value)}
                       placeholder="条件值"
-                      className="flex-1 min-w-0 rounded-lg border px-2 py-1 text-xs"
-                      style={{
-                        backgroundColor: "var(--md-surface-container-lowest)",
-                        borderColor: "var(--md-outline-variant)",
-                      }}
+                      className="g21-field flex-1 min-w-0 rounded-[4px] px-2 py-1 text-xs"
                     />
                   )}
                 </div>
@@ -409,18 +404,15 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                     value={condVal2}
                     onChange={(e) => setCondVal2(e.target.value)}
                     placeholder="上限值"
-                    className="w-full rounded-lg border px-2 py-1 text-xs"
-                    style={{
-                      backgroundColor: "var(--md-surface-container-lowest)",
-                      borderColor: "var(--md-outline-variant)",
-                    }}
+                    className="g21-field w-full rounded-[4px] px-2 py-1 text-xs"
                   />
                 )}
                 <button
                   onClick={() => applyFilter("condition")}
-                  className="w-full py-1.5 rounded-lg font-medium cursor-pointer"
+                  className="w-full py-1.5 rounded-[4px] border font-medium text-xs cursor-pointer transition-colors hover:brightness-95"
                   style={{
                     backgroundColor: "var(--md-primary-container)",
+                    borderColor: "color-mix(in srgb, var(--md-primary) 30%, transparent)",
                     color: "var(--md-on-primary-container)",
                   }}
                 >
@@ -436,11 +428,7 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="搜索 Top 值勾选..."
-                  className="w-full rounded-lg border px-2 py-1 text-xs"
-                  style={{
-                    backgroundColor: "var(--md-surface-container-lowest)",
-                    borderColor: "var(--md-outline-variant)",
-                  }}
+                  className="g21-field w-full rounded-[4px] px-2 py-1 text-xs"
                 />
                 <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
                   {loadingVals ? (
@@ -494,18 +482,13 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                   <button
                     onClick={() => applyFilter("values")}
                     disabled={selectedVals.size === 0 && !includeNull}
-                    className="flex-1 py-1.5 rounded-lg font-medium cursor-pointer disabled:opacity-40"
-                    style={{
-                      backgroundColor: "var(--md-primary)",
-                      color: "var(--md-on-primary)",
-                    }}
+                    className="g21-btn-primary flex-1 py-1.5 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40"
                   >
                     按勾选筛选 ({selectedVals.size + (includeNull ? 1 : 0)})
                   </button>
                   <button
                     onClick={() => applyFilter("clear")}
-                    className="px-2.5 py-1.5 rounded-lg cursor-pointer"
-                    style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                    className="g21-btn-secondary px-2.5 py-1.5 rounded-[4px] text-xs cursor-pointer"
                   >
                     清除此列
                   </button>
@@ -526,7 +509,7 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                     <button
                       key={t.value}
                       onClick={() => handlePreviewCast(t.value)}
-                      className="flex items-center justify-between px-2 py-1.5 rounded-lg border text-left cursor-pointer"
+                      className="flex items-center justify-between px-2 py-1.5 rounded-[4px] border text-left text-xs cursor-pointer"
                       style={{
                         borderColor: active
                           ? "var(--md-primary)"
@@ -551,12 +534,13 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
 
               {castPreview && (
                 <div
-                  className="p-2 rounded-lg space-y-1 text-[11px]"
+                  className="p-2 rounded-[4px] border space-y-1 text-[11px]"
                   style={{
                     backgroundColor:
                       castPreview.invalidCount > 0
                         ? "var(--md-error-container)"
                         : "var(--md-tertiary-container)",
+                    borderColor: "var(--md-outline-variant)",
                   }}
                 >
                   <div>
@@ -584,11 +568,7 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
               <button
                 onClick={handleApplyCast}
                 disabled={targetType === column.dataType || loadingCast}
-                className="w-full py-1.5 rounded-lg font-medium cursor-pointer disabled:opacity-40"
-                style={{
-                  backgroundColor: "var(--md-primary)",
-                  color: "var(--md-on-primary)",
-                }}
+                className="g21-btn-primary w-full py-1.5 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40"
               >
                 执行列类型转换
               </button>
@@ -603,19 +583,11 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                   <input
                     value={renameVal}
                     onChange={(e) => setRenameVal(e.target.value)}
-                    className="flex-1 rounded-lg border px-2 py-1"
-                    style={{
-                      backgroundColor: "var(--md-surface-container-lowest)",
-                      borderColor: "var(--md-outline-variant)",
-                    }}
+                    className="g21-field flex-1 rounded-[4px] px-2 py-1 text-xs"
                   />
                   <button
                     onClick={handleRename}
-                    className="px-3 py-1 rounded-lg font-medium cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--md-primary)",
-                      color: "var(--md-on-primary)",
-                    }}
+                    className="g21-btn-primary px-3 py-1 rounded-[4px] text-xs font-medium cursor-pointer"
                   >
                     确定
                   </button>
@@ -629,19 +601,11 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
                     value={newColName}
                     onChange={(e) => setNewColName(e.target.value)}
                     placeholder={String(sheet.columns.length + 1)}
-                    className="flex-1 rounded-lg border px-2 py-1"
-                    style={{
-                      backgroundColor: "var(--md-surface-container-lowest)",
-                      borderColor: "var(--md-outline-variant)",
-                    }}
+                    className="g21-field flex-1 rounded-[4px] px-2 py-1 text-xs"
                   />
                   <button
                     onClick={handleAddRight}
-                    className="px-3 py-1 rounded-lg font-medium cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--md-secondary-container)",
-                      color: "var(--md-on-secondary-container)",
-                    }}
+                    className="g21-btn-secondary px-3 py-1 rounded-[4px] text-xs font-medium cursor-pointer"
                   >
                     插入
                   </button>
@@ -654,9 +618,10 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
               >
                 <button
                   onClick={handleDropCol}
-                  className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-medium cursor-pointer"
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-[4px] border text-xs font-medium cursor-pointer"
                   style={{
                     backgroundColor: "var(--md-error-container)",
+                    borderColor: "color-mix(in srgb, var(--md-error) 30%, transparent)",
                     color: "var(--md-on-error-container)",
                   }}
                 >

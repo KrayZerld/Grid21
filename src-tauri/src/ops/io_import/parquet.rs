@@ -18,7 +18,11 @@ pub fn import_parquet_inner<F>(
 where
     F: FnMut(&str, Option<f64>, &str),
 {
-    on_progress("parquet", Some(25.0), "正在读取 Parquet 元数据与列式数据...");
+    on_progress(
+        "parquet",
+        Some(25.0),
+        "正在读取 Parquet 元数据与列式数据...",
+    );
     let normalized = file_path.replace('\\', "/");
 
     let work_conn = {
@@ -47,7 +51,9 @@ where
     drop(stmt);
 
     if raw_cols.is_empty() {
-        return Err(GridError::InvalidArgument("Parquet 文件不包含任何列".into()));
+        return Err(GridError::InvalidArgument(
+            "Parquet 文件不包含任何列".into(),
+        ));
     }
 
     let display_names = ensure_unique_col_names(raw_cols.iter().map(|(n, _)| n.clone()).collect());
@@ -58,10 +64,8 @@ where
     let mut select_exprs = Vec::with_capacity(raw_cols.len() + 1);
     select_exprs.push("(row_number() OVER () - 1)::BIGINT AS __rid".to_string());
 
-    for (idx, ((orig_name, col_type), disp_name)) in raw_cols
-        .iter()
-        .zip(display_names.iter())
-        .enumerate()
+    for (idx, ((orig_name, col_type), disp_name)) in
+        raw_cols.iter().zip(display_names.iter()).enumerate()
     {
         let col_id = format!("c{}", idx);
         select_exprs.push(format!(
@@ -86,7 +90,10 @@ where
     ))?;
 
     let total_rows: u64 = work_conn.query_row(
-        &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(phys_guard.name())),
+        &format!(
+            "SELECT COUNT(*)::UBIGINT FROM {}",
+            quote_ident(phys_guard.name())
+        ),
         [],
         |r| r.get(0),
     )?;

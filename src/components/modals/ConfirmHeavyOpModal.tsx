@@ -26,27 +26,22 @@ export const ConfirmHeavyOpModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div
-        className="w-full max-w-md rounded-2xl border shadow-2xl p-5 space-y-4 text-[13px]"
-        style={{
-          backgroundColor: "var(--md-surface-container-low)",
-          borderColor: "var(--grid-line)",
-        }}
-      >
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+      <div className="g21-modal w-full max-w-md rounded-[6px] p-5 space-y-4 text-[13px]">
         <div className="flex items-start gap-3">
           <div
-            className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
+            className="w-8 h-8 rounded-[5px] border flex items-center justify-center shrink-0"
             style={{
               backgroundColor: "var(--md-error-container)",
+              borderColor: "color-mix(in srgb, var(--md-error) 30%, transparent)",
               color: "var(--md-on-error-container)",
             }}
           >
-            <AlertTriangle className="w-5 h-5" />
+            <AlertTriangle className="w-4 h-4" />
           </div>
           <div className="space-y-1">
-            <h3 className="text-[15px] font-semibold">{heavyOpPrompt.title}</h3>
-            <p className="text-[13px] leading-relaxed opacity-80">{heavyOpPrompt.description}</p>
+            <h3 className="text-[14.5px] font-semibold">{heavyOpPrompt.title}</h3>
+            <p className="text-[12.5px] leading-relaxed opacity-80">{heavyOpPrompt.description}</p>
           </div>
         </div>
 
@@ -54,8 +49,7 @@ export const ConfirmHeavyOpModal: React.FC = () => {
           <button
             onClick={() => setHeavyOpPrompt(null)}
             disabled={busy}
-            className="px-4 h-9 rounded-full text-[13px] font-medium cursor-pointer hover:bg-[var(--md-surface-container-highest)] transition-colors"
-            style={{ backgroundColor: "var(--md-surface-container-high)" }}
+            className="g21-btn-secondary px-3.5 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer"
           >
             取消
           </button>
@@ -64,11 +58,7 @@ export const ConfirmHeavyOpModal: React.FC = () => {
             <button
               onClick={() => void runAction(extractHandler)}
               disabled={busy}
-              className="px-4 h-9 rounded-full text-[13px] font-medium cursor-pointer hover:brightness-105"
-              style={{
-                backgroundColor: "var(--md-secondary-container)",
-                color: "var(--md-on-secondary-container)",
-              }}
+              className="g21-btn-secondary px-3.5 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer"
             >
               提取筛选结果
             </button>
@@ -77,11 +67,7 @@ export const ConfirmHeavyOpModal: React.FC = () => {
           <button
             onClick={() => runAction(heavyOpPrompt.onConfirm)}
             disabled={busy}
-            className="px-5 h-9 rounded-full text-[13px] font-semibold cursor-pointer disabled:opacity-50 hover:brightness-105"
-            style={{
-              backgroundColor: "var(--md-primary)",
-              color: "var(--md-on-primary)",
-            }}
+            className="g21-btn-primary px-4 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer disabled:opacity-50"
           >
             {busy
               ? "执行中..."

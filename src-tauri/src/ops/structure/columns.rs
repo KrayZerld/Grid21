@@ -1,9 +1,10 @@
 use duckdb::Connection;
+use uuid::Uuid;
 
 use crate::core::delta::UndoEntry;
 use crate::core::error::{GridError, GridResult};
 use crate::core::types::{quote_ident, ColumnMeta, ColumnType, SheetMeta};
-use crate::core::workspace::{WorkspaceInner, WorkspaceManager};
+use crate::core::workspace::{TempTableGuard, WorkspaceManager};
 
 use super::cells::apply_column_order_strict;
 use super::CastPreviewResponse;
@@ -97,7 +98,9 @@ pub fn drop_column(ws: &WorkspaceManager, sheet_id: &str, col_id: &str) -> GridR
         .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
 
     if inner.sheets[idx].columns.len() <= 1 {
-        return Err(GridError::InvalidArgument("至少需保留一列，无法删除最后一列".into()));
+        return Err(GridError::InvalidArgument(
+            "至少需保留一列，无法删除最后一列".into(),
+        ));
     }
     if !inner.sheets[idx].columns.iter().any(|c| c.col_id == col_id) {
         return Err(GridError::ColumnNotFound(col_id.to_string()));
@@ -172,7 +175,10 @@ pub fn rename_column(
         .iter()
         .any(|c| c.col_id != col_id && c.name == trimmed)
     {
-        return Err(GridError::InvalidArgument(format!("列名 \"{}\" 已存在", trimmed)));
+        return Err(GridError::InvalidArgument(format!(
+            "列名 \"{}\" 已存在",
+            trimmed
+        )));
     }
 
     let mut candidate = inner.sheets[idx].clone();
@@ -358,8 +364,8 @@ fn cast_column_preview_on_conn(
         parse = parse_expr,
         t = quote_ident(&phys)
     );
-    let (total_non_null, invalid_count): (u64, u64) = conn
-        .query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let (total_non_null, invalid_count): (u64, u64) =
+        conn.query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
 
     let mut invalid_samples = Vec::new();
     if invalid_count > 0 {
@@ -387,25 +393,6 @@ fn cast_column_preview_on_conn(
         invalid_count,
         invalid_samples,
     })
-}
-
-fn cast_column_preview_locked(
-    inner: &WorkspaceInner,
-    sheet_id: &str,
-    col_id: &str,
-    target_type: ColumnType,
-) -> GridResult<CastPreviewResponse> {
-    let meta = inner
-        .sheets
-        .iter()
-        .find(|s| s.sheet_id == sheet_id)
-        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
-    let _col = meta
-        .columns
-        .iter()
-        .find(|c| c.col_id == col_id)
-        .ok_or_else(|| GridError::ColumnNotFound(col_id.to_string()))?;
-    cast_column_preview_on_conn(&inner.conn, sheet_id, col_id, target_type)
 }
 
 /// 严格显式列类型转换预检：短锁 flush + 校验 + 克隆独立连接，百万行正则扫表不阻塞主锁
@@ -436,7 +423,7 @@ pub fn cast_column_preview(
     cast_column_preview_on_conn(&work_conn, sheet_id, col_id, target_type)
 }
 
-/// 同锁原子校验与转换（消除 TOCTOU 竞态；nullify_invalid=false 使用严格 CAST 且包裹事务）
+/// 无主锁校验与类型转换：短锁 flush + 独立连接预检并构建暂存表 + 乐观修订号校验防 TOCTOU + 事务原子切换
 pub fn cast_column_apply(
     ws: &WorkspaceManager,
     sheet_id: &str,
@@ -444,15 +431,30 @@ pub fn cast_column_apply(
     target_type: ColumnType,
     nullify_invalid: bool,
 ) -> GridResult<SheetMeta> {
-    let mut inner = ws
-        .inner
-        .lock()
-        .map_err(|e| GridError::Internal(e.to_string()))?;
+    // 1. 短锁刷盘、校验列、记录乐观修订号并克隆独立连接
+    let (meta_snapshot, src_rev, work_conn) = {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+        let meta = inner
+            .sheets
+            .iter()
+            .find(|s| s.sheet_id == sheet_id)
+            .cloned()
+            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+        if !meta.columns.iter().any(|c| c.col_id == col_id) {
+            return Err(GridError::ColumnNotFound(col_id.to_string()));
+        }
+        let src_rev = inner.sheet_revision(sheet_id);
+        let conn = inner.conn.try_clone()?;
+        (meta, src_rev, conn)
+    };
 
-    WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-
+    // 2. 无主锁状态下执行脏值校验与整列类型转换至暂存表
     if !nullify_invalid {
-        let preview = cast_column_preview_locked(&inner, sheet_id, col_id, target_type)?;
+        let preview = cast_column_preview_on_conn(&work_conn, sheet_id, col_id, target_type)?;
         if preview.invalid_count > 0 {
             return Err(GridError::TypeValidation(format!(
                 "发现 {} 行无法转换为 {}（例如: {}），请勾选「无法转换的值置空」或先清洗数据",
@@ -463,6 +465,56 @@ pub fn cast_column_apply(
         }
     }
 
+    let phys = WorkspaceManager::phys_table_name(sheet_id);
+    let col_ident = quote_ident(col_id);
+    let parse_expr = build_try_parse_expr(&col_ident, target_type);
+    let cast_expr = if target_type == ColumnType::Varchar {
+        format!("CAST({} AS VARCHAR)", col_ident)
+    } else if nullify_invalid {
+        format!(
+            "CAST((CASE WHEN {c} IS NULL OR trim(CAST({c} AS VARCHAR)) = '' THEN NULL ELSE ({parse}) END) AS {ty})",
+            c = col_ident,
+            parse = parse_expr,
+            ty = target_type.to_duckdb_sql()
+        )
+    } else {
+        format!(
+            "CAST((CASE WHEN {c} IS NULL OR trim(CAST({c} AS VARCHAR)) = '' THEN NULL ELSE COALESCE(({parse}), CAST(trim(CAST({c} AS VARCHAR)) AS {ty})) END) AS {ty})",
+            c = col_ident,
+            parse = parse_expr,
+            ty = target_type.to_duckdb_sql()
+        )
+    };
+
+    let mut select_cols = Vec::with_capacity(meta_snapshot.columns.len() + 1);
+    select_cols.push("__rid".to_string());
+    for c in &meta_snapshot.columns {
+        let cid = quote_ident(&c.col_id);
+        if c.col_id == col_id {
+            select_cols.push(format!("{} AS {}", cast_expr, cid));
+        } else {
+            select_cols.push(cid);
+        }
+    }
+
+    let stage_tbl = format!(
+        "__g21_caststage_{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    );
+    let mut stage_guard = TempTableGuard::new(&work_conn, stage_tbl);
+    work_conn.execute_batch(&format!(
+        "CREATE TABLE {stage} AS SELECT {cols} FROM {phys};",
+        stage = quote_ident(stage_guard.name()),
+        cols = select_cols.join(", "),
+        phys = quote_ident(&phys)
+    ))?;
+
+    // 3. 短锁校验乐观修订号并事务原子切换
+    let mut inner = ws
+        .inner
+        .lock()
+        .map_err(|e| GridError::Internal(e.to_string()))?;
+    inner.verify_revision(sheet_id, src_rev)?;
     let idx = inner
         .sheets
         .iter()
@@ -484,41 +536,20 @@ pub fn cast_column_apply(
     candidate.can_undo = false;
     candidate.can_redo = false;
 
-    let phys = WorkspaceManager::phys_table_name(sheet_id);
     let view = WorkspaceManager::view_table_name(sheet_id);
     let alias = candidate.alias.clone();
-    let col_ident = quote_ident(col_id);
-
-    let parse_expr = build_try_parse_expr(&col_ident, target_type);
-    let using_expr = if target_type == ColumnType::Varchar {
-        format!("CAST({} AS VARCHAR)", col_ident)
-    } else if nullify_invalid {
-        format!(
-            "CASE WHEN {c} IS NULL OR trim(CAST({c} AS VARCHAR)) = '' THEN NULL ELSE ({parse}) END",
-            c = col_ident,
-            parse = parse_expr
-        )
-    } else {
-        format!(
-            "CASE WHEN {c} IS NULL OR trim(CAST({c} AS VARCHAR)) = '' THEN NULL ELSE COALESCE(({parse}), CAST(trim(CAST({c} AS VARCHAR)) AS {ty})) END",
-            c = col_ident,
-            parse = parse_expr,
-            ty = target_type.to_duckdb_sql()
-        )
-    };
 
     let tx_res: GridResult<()> = (|| {
         inner.conn.execute_batch("BEGIN TRANSACTION;")?;
         inner.conn.execute_batch(&format!(
             "DROP VIEW IF EXISTS {alias};
-             ALTER TABLE {phys} ALTER COLUMN {c} SET DATA TYPE {ty} USING {using};
-             DROP TABLE IF EXISTS {view};",
+             DROP TABLE IF EXISTS {view};
+             DROP TABLE {phys};
+             ALTER TABLE {stage} RENAME TO {phys};",
             alias = quote_ident(&alias),
+            view = quote_ident(&view),
             phys = quote_ident(&phys),
-            c = col_ident,
-            ty = target_type.to_duckdb_sql(),
-            using = using_expr,
-            view = quote_ident(&view)
+            stage = quote_ident(stage_guard.name())
         ))?;
         WorkspaceManager::sync_sheet_view(&inner.conn, &candidate)?;
         inner.conn.execute_batch("COMMIT;")?;
@@ -529,12 +560,14 @@ pub fn cast_column_apply(
         return Err(err);
     }
 
-    inner.sheets[idx] = candidate;
+    stage_guard.disarm();
+    inner.sheets[idx] = candidate.clone();
     if let Some(d) = inner.deltas.get_mut(sheet_id) {
+        d.pending.clear();
         d.clear_history();
     }
     inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
 
-    Ok(inner.sheets[idx].clone())
+    Ok(candidate)
 }

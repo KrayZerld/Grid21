@@ -40,7 +40,10 @@ fn test_gbk_csv_import_preserves_leading_zeros_and_id_card() {
     let sheet = &sheets[0];
     assert_eq!(sheet.total_rows, 2);
     assert!(sheet.import_warnings.is_empty());
-    assert!(sheet.columns.iter().all(|c| c.data_type == ColumnType::Varchar));
+    assert!(sheet
+        .columns
+        .iter()
+        .all(|c| c.data_type == ColumnType::Varchar));
 
     let vp = view::get_viewport(&ws, &sheet.sheet_id, 0, 10, 0, 10).unwrap();
     assert_eq!(vp.cells[0][0].as_deref(), Some("000123"));
@@ -80,8 +83,8 @@ fn test_delta_flush_rollback_preserves_pending_edits_and_readonly_stats_no_flush
     let (dir, ws) = make_test_ws();
     let csv_path = dir.path().join("nums.csv");
     fs::write(&csv_path, "id,val\n1,10\n2,20\n").unwrap();
-    let sheet = io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let sheet =
+        io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
     structure::cast_column_apply(&ws, &sheet.sheet_id, "c1", ColumnType::BigInt, false).unwrap();
 
     // 1. 编辑一格后调用只读统计与复制：delta.pending 不应被刷空，delta_flags 必须仍为 true，且统计反映最新编辑
@@ -106,7 +109,10 @@ fn test_delta_flush_rollback_preserves_pending_edits_and_readonly_stats_no_flush
 
     let vp = view::get_viewport(&ws, &sheet.sheet_id, 0, 5, 0, 2).unwrap();
     assert_eq!(vp.cells[0][1].as_deref(), Some("100"));
-    assert!(vp.delta_flags[0][1], "只读统计/复制绝不应清空未落盘编辑角标");
+    assert!(
+        vp.delta_flags[0][1],
+        "只读统计/复制绝不应清空未落盘编辑角标"
+    );
 
     // 2. 模拟 flush_sheet_delta 事务内失败（注入无法 CAST 为 BIGINT 的坏值），确认 ROLLBACK 后 pending 完整保留
     {
@@ -137,8 +143,8 @@ fn test_batch_edit_and_paste_tsv_failure_no_partial_pollution() {
     let (dir, ws) = make_test_ws();
     let csv_path = dir.path().join("strict.csv");
     fs::write(&csv_path, "id,amount\n1,10\n2,20\n").unwrap();
-    let sheet = io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let sheet =
+        io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
     structure::cast_column_apply(&ws, &sheet.sheet_id, "c1", ColumnType::BigInt, false).unwrap();
 
     // 批量编辑第 2 格失败 -> 第 1 格绝不能被写入 delta.pending
@@ -175,7 +181,14 @@ fn test_batch_edit_and_paste_tsv_failure_no_partial_pollution() {
     assert_eq!(vp2.cells[0][1].as_deref(), Some("10"));
 
     // 合法粘贴：验证空行保留与带引号多行文本
-    structure::paste_tsv(&ws, &sheet.sheet_id, 0, 0, "\"line1\nline2\"\t30\n\t40\n3\t50\n").unwrap();
+    structure::paste_tsv(
+        &ws,
+        &sheet.sheet_id,
+        0,
+        0,
+        "\"line1\nline2\"\t30\n\t40\n3\t50\n",
+    )
+    .unwrap();
     let vp3 = view::get_viewport(&ws, &sheet.sheet_id, 0, 5, 0, 2).unwrap();
     assert_eq!(vp3.total_visible_rows, 3);
     assert_eq!(vp3.cells[0][0].as_deref(), Some("line1\nline2"));
@@ -200,8 +213,8 @@ fn test_delta_undo_redo_filter_view_and_magic_null_string() {
     )
     .unwrap();
 
-    let sheet = io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let sheet =
+        io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
 
     // 验证字面值 "__GRID21_NULL__" 不会被误判为 NULL
     let lit_filtered = view::apply_sort_filter(
@@ -298,13 +311,17 @@ fn test_vlookup_dedup_and_sql_console_security_hardening() {
     let (dir, ws) = make_test_ws();
     let left_csv = dir.path().join("orders.csv");
     let right_csv = dir.path().join("users.csv");
-    fs::write(&left_csv, "oid,uid,qty,price\nO1,U1,2,10\nO2,U2,3,20\nO3,U9,1,5\n").unwrap();
+    fs::write(
+        &left_csv,
+        "oid,uid,qty,price\nO1,U1,2,10\nO2,U2,3,20\nO3,U9,1,5\n",
+    )
+    .unwrap();
     fs::write(&right_csv, "uid,uname\nU1,Alice\nU1,Alice_Dup\nU2,Bob\n").unwrap();
 
-    let left = io_import::import_file(&ws, left_csv.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
-    let right = io_import::import_file(&ws, right_csv.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let left =
+        io_import::import_file(&ws, left_csv.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
+    let right =
+        io_import::import_file(&ws, right_csv.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
 
     // 收紧校验：append_left 必须拒绝标准 LEFT JOIN（会因右表重复键导致主表膨胀）
     let reject_left = join_dedup::run_vlookup_join(
@@ -440,8 +457,8 @@ fn test_formula_ast_security_and_vectorized_autofill_no_lpad_truncation() {
     }
     fs::write(&csv_path, &csv_data).unwrap();
 
-    let sheet = io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let sheet =
+        io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
     assert_eq!(sheet.total_rows, 5_102);
 
     // 1. 公式 AST 注入拦截测试
@@ -496,7 +513,9 @@ fn test_formula_ast_security_and_vectorized_autofill_no_lpad_truncation() {
         vec![CellEditInput {
             view_row: 0,
             col_id: "c3".into(),
-            value: Some("=ROUND(CASE WHEN [qty] > 2 THEN [price] * [qty] ELSE [price] * 2 END, 2)".into()),
+            value: Some(
+                "=ROUND(CASE WHEN [qty] > 2 THEN [price] * [qty] ELSE [price] * 2 END, 2)".into(),
+            ),
         }],
     )
     .unwrap();
@@ -531,8 +550,8 @@ fn test_exports_verify_real_content_decimals_and_18digit_bigint_precision() {
     )
     .unwrap();
 
-    let sheet = io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let sheet =
+        io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
     structure::cast_column_apply(&ws, &sheet.sheet_id, "c0", ColumnType::BigInt, false).unwrap();
     structure::cast_column_apply(&ws, &sheet.sheet_id, "c1", ColumnType::Double, false).unwrap();
 
@@ -728,8 +747,8 @@ fn test_structure_ops_ordering_find_replace_reload_and_config_atomicity() {
     }
     fs::write(&csv_path, &content).unwrap();
 
-    let sheet = io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let sheet =
+        io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
     assert_eq!(sheet.total_rows, 10_000);
 
     // 1. 验证 find_matches 按行优先：即使第 1 列有 249 条 HIT，第 2 列第 0 行的 HIT_in_col2 必须排在第 1 位！
@@ -740,15 +759,8 @@ fn test_structure_ops_ordering_find_replace_reload_and_config_atomicity() {
     assert_eq!(hits[0].value, "HIT_in_col2");
 
     // 2. 验证 replace_all 不区分大小写替换为含 \1 反斜杠的 Windows 路径不被 regexp_replace 破坏
-    let rep = structure::replace_all(
-        &ws,
-        &sheet.sheet_id,
-        "FOO",
-        r"C:\1\test",
-        Some("c2"),
-        false,
-    )
-    .unwrap();
+    let rep = structure::replace_all(&ws, &sheet.sheet_id, "FOO", r"C:\1\test", Some("c2"), false)
+        .unwrap();
     assert_eq!(rep.replaced_count, 9_999);
     let vp_rep = view::get_viewport(&ws, &sheet.sheet_id, 1, 2, 2, 1).unwrap();
     assert_eq!(vp_rep.cells[0][0].as_deref(), Some(r"C:\1\test_bar"));
@@ -803,7 +815,11 @@ fn test_structure_ops_ordering_find_replace_reload_and_config_atomicity() {
         &ws,
         &sheet.sheet_id,
         &ImportSpec {
-            source_path: dir.path().join("missing_file.csv").to_string_lossy().into_owned(),
+            source_path: dir
+                .path()
+                .join("missing_file.csv")
+                .to_string_lossy()
+                .into_owned(),
             format: "csv".into(),
             encoding: "utf8".into(),
             delimiter: ",".into(),
@@ -815,7 +831,10 @@ fn test_structure_ops_ordering_find_replace_reload_and_config_atomicity() {
         |_, _, _| {},
     )
     .unwrap_err();
-    assert!(matches!(reload_err, GridError::DuckDb(_) | GridError::Io(_)));
+    assert!(matches!(
+        reload_err,
+        GridError::DuckDb(_) | GridError::Io(_)
+    ));
     let still_intact = view::get_viewport(&ws, &sheet.sheet_id, 0, 2, 0, 1).unwrap();
     assert_eq!(still_intact.total_visible_rows, 9_900);
     assert_eq!(still_intact.cells[0][0].as_deref(), Some("0"));
@@ -860,7 +879,10 @@ fn test_structure_ops_ordering_find_replace_reload_and_config_atomicity() {
     let cleaned = SessionContext::cleanup_orphan_sessions(&orphan_root);
     assert_eq!(cleaned, 1);
     assert!(!dead_dir.exists(), "孤儿会话目录必须被清理");
-    assert!(alive_sess.session_dir.exists(), "持锁存活会话目录绝不可误删");
+    assert!(
+        alive_sess.session_dir.exists(),
+        "持锁存活会话目录绝不可误删"
+    );
     alive_sess.cleanup().unwrap();
 
     ws.shutdown_cleanup();
@@ -899,7 +921,9 @@ fn test_xlsx_excel_serial_dates_and_common_date_formats_cast() {
 
         // Row 3: 1900-03-01 (61) & 中文日期格式
         ws_sheet.write_string(3, 0, "61").unwrap();
-        ws_sheet.write_string(3, 1, "2026年8月6日 18:45:00").unwrap();
+        ws_sheet
+            .write_string(3, 1, "2026年8月6日 18:45:00")
+            .unwrap();
         ws_sheet.write_string(3, 2, "2026/08/06").unwrap();
         ws_sheet.write_string(3, 3, "not_a_date").unwrap();
 
@@ -1029,8 +1053,8 @@ fn test_xlsx_time_only_import_and_small_chunk_export_with_dengxian_font() {
         csv_buf.push_str(&format!("{},item_{}\n", i, i));
     }
     fs::write(&csv_2500, csv_buf).unwrap();
-    let s2500 = io_import::import_file(&ws, csv_2500.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let s2500 =
+        io_import::import_file(&ws, csv_2500.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
 
     let out_xlsx = dir.path().join("split_out.xlsx");
     let export_res = io_export::run_export(
@@ -1107,7 +1131,11 @@ fn test_merge_sheets_intersection_and_single_column_clear_range() {
     let csv_a = dir.path().join("jan.csv");
     let csv_b = dir.path().join("feb.csv");
     fs::write(&csv_a, "id,amount,only_a,code\n1,100,x,10\n2,200,y,20\n").unwrap();
-    fs::write(&csv_b, "id,amount,only_b,code\n3,300,z,A-30\n4,400,w,B-40\n").unwrap();
+    fs::write(
+        &csv_b,
+        "id,amount,only_b,code\n3,300,z,A-30\n4,400,w,B-40\n",
+    )
+    .unwrap();
 
     let sa = io_import::import_file(&ws, csv_a.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
     let sb = io_import::import_file(&ws, csv_b.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
@@ -1160,8 +1188,7 @@ fn test_merge_sheets_intersection_and_single_column_clear_range() {
     assert_eq!(vp_m.cells[2][3].as_deref(), Some(sa.alias.as_str()));
 
     // 2. 单列选区清空测试：小选区（≤ 5,000 行）可撤销，大选区（> 5,000 行）走向量化且仅清可见行
-    let clr_small =
-        structure::clear_column_range(&ws, &merged.sheet.sheet_id, "c2", 1, 2).unwrap();
+    let clr_small = structure::clear_column_range(&ws, &merged.sheet.sheet_id, "c2", 1, 2).unwrap();
     assert!(!clr_small.used_vectorized_sql);
     assert_eq!(clr_small.cleared_rows, 2);
     assert!(clr_small.sheet.can_undo);
@@ -1189,8 +1216,8 @@ fn test_merge_sheets_intersection_and_single_column_clear_range() {
         big_buf.push_str(&format!("{},v_{}\n", g, i));
     }
     fs::write(&csv_6k, big_buf).unwrap();
-    let s6k = io_import::import_file(&ws, csv_6k.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let s6k =
+        io_import::import_file(&ws, csv_6k.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
     let filtered = view::apply_sort_filter(
         &ws,
         &s6k.sheet_id,
@@ -1237,19 +1264,52 @@ fn test_security_audit_regressions_sql_bypass_i64_min_parquet_preview_and_revisi
         ),
     )
     .unwrap();
-    let sheet = io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0]
-        .clone();
+    let sheet =
+        io_import::import_file(&ws, csv_path.to_str().unwrap(), |_, _, _| {}).unwrap()[0].clone();
     structure::cast_column_apply(&ws, &sheet.sheet_id, "c0", ColumnType::BigInt, false).unwrap();
     structure::cast_column_apply(&ws, &sheet.sheet_id, "c2", ColumnType::Double, false).unwrap();
 
-    // 2. SQL 沙箱绕过渗透回归：逗号隐式扫表、括号隐式扫表、DESCRIBE/SUMMARIZE 读文件、SHOW ALL TABLES、括号逃逸、*_scan
+    // 2. SQL 沙箱绕过渗透回归：逗号隐式扫表、括号隐式扫表、派生表/ON 后逗号逃逸、query/query_table/pragma_*、DESCRIBE/SUMMARIZE 读文件、SHOW ALL TABLES、括号逃逸、*_scan
     let normalized_csv = csv_path.to_string_lossy().replace('\\', "/");
+    let phys_name = WorkspaceManager::phys_table_name(&sheet.sheet_id);
     let bypass_sqls = vec![
         format!("SELECT * FROM audit_orders, '{}'", normalized_csv),
         format!("SELECT * FROM ('{}')", normalized_csv),
+        format!("SELECT * FROM (SELECT 1) t, '{}'", normalized_csv),
+        format!("SELECT * FROM (VALUES ('ok')) t, '{}'", normalized_csv),
+        format!(
+            "SELECT * FROM audit_orders a JOIN audit_orders b ON a.tag = 'alpha', '{}'",
+            normalized_csv
+        ),
+        format!(
+            "SELECT * FROM audit_orders a JOIN audit_orders b ON a.tag IN ('alpha', 'beta'), '{}'",
+            normalized_csv
+        ),
+        format!(
+            "SELECT * FROM query('SELECT * FROM read_csv(''{}'')')",
+            normalized_csv
+        ),
+        format!("SELECT * FROM query_table('{}')", phys_name),
+        format!("SELECT * FROM \"query_table\"('{}')", phys_name),
+        format!(
+            "SELECT * FROM parquet_bloom_probe('{}', 'id', 1)",
+            normalized_csv
+        ),
+        "SELECT * FROM pragma_database_list()".to_string(),
         format!("DESCRIBE '{}'", normalized_csv),
         format!("SUMMARIZE '{}'", normalized_csv),
         format!("SELECT * FROM csv_scan('{}')", normalized_csv),
+        format!(
+            "SELECT * FROM range((SELECT COUNT(*) FROM '{}'))",
+            normalized_csv
+        ),
+        format!(
+            "SELECT * FROM unnest([(SELECT COUNT(*) FROM '{}')]) t(c)",
+            normalized_csv
+        ),
+        "SHOW".to_string(),
+        "SHOW;".to_string(),
+        "SHOW VARIABLES".to_string(),
         "SHOW ALL TABLES".to_string(),
         "SHOW TABLES".to_string(),
         "SELECT * FROM audit_orders) AS a UNION ALL (SELECT 1, 'x', 2.0".to_string(),
@@ -1264,7 +1324,7 @@ fn test_security_audit_regressions_sql_bypass_i64_min_parquet_preview_and_revisi
         );
     }
 
-    // 合法含字符串字面量与表函数的 SQL 不得误杀
+    // 合法含字符串字面量、JOIN ON 字符串/IN 比较与表函数的 SQL 不得误杀
     let ok_where = sql_console::execute_sql_query(
         &ws,
         "SELECT id, tag FROM audit_orders WHERE tag = 'alpha'",
@@ -1273,13 +1333,31 @@ fn test_security_audit_regressions_sql_bypass_i64_min_parquet_preview_and_revisi
     .unwrap();
     assert_eq!(ok_where.row_count, 1);
 
-    let ok_range = sql_console::execute_sql_query(
+    let ok_join_on = sql_console::execute_sql_query(
         &ws,
-        "SELECT i FROM range(3) t(i)",
-        Some("ok_range"),
+        "SELECT a.id FROM audit_orders a JOIN audit_orders b ON a.id = b.id AND a.tag IN ('alpha', 'beta') AND b.tag = 'alpha'",
+        Some("ok_join_on"),
     )
     .unwrap();
+    assert_eq!(ok_join_on.row_count, 1);
+
+    let ok_range =
+        sql_console::execute_sql_query(&ws, "SELECT i FROM range(3) t(i)", Some("ok_range"))
+            .unwrap();
     assert_eq!(ok_range.row_count, 3);
+
+    let ok_unnest_str = sql_console::execute_sql_query(
+        &ws,
+        "SELECT v FROM unnest(['alpha', 'beta']) t(v)",
+        Some("ok_unnest_str"),
+    )
+    .unwrap();
+    assert_eq!(ok_unnest_str.row_count, 2);
+
+    let ok_show_single =
+        sql_console::execute_sql_query(&ws, "SHOW \"audit_orders\"", Some("ok_show_single"))
+            .unwrap();
+    assert!(ok_show_single.row_count >= 3);
 
     // 3. XLSX 导出 i64::MIN / i64::MAX 零溢出回读 + decimal_places 数字格式保留
     let xlsx_out = dir.path().join("i64_min_bounds.xlsx");
@@ -1406,7 +1484,10 @@ fn test_security_audit_regressions_sql_bypass_i64_min_parquet_preview_and_revisi
         sheet_name: None,
     })
     .unwrap();
-    assert_eq!(pq_prev.headers, vec!["id".to_string(), "amount".to_string()]);
+    assert_eq!(
+        pq_prev.headers,
+        vec!["id".to_string(), "amount".to_string()]
+    );
     assert_eq!(pq_prev.rows.len(), 2);
     assert_eq!(pq_prev.rows[0][0].as_deref(), Some("-9223372036854775808"));
 

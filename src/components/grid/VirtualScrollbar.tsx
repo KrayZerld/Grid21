@@ -36,11 +36,11 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
   if (!scrollable) {
     return (
       <div
-        className="w-3 shrink-0 border-l"
+        className="w-2.5 shrink-0 border-l"
         style={{
           height,
           backgroundColor: "var(--md-surface-container-low)",
-          borderColor: "var(--grid-line)",
+          borderColor: "var(--grid-header-line)",
         }}
       />
     );
@@ -82,21 +82,20 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
     <div
       ref={trackRef}
       onMouseDown={handleTrackMouseDown}
-      className="relative w-3 shrink-0 cursor-pointer border-l select-none"
+      className="relative w-2.5 shrink-0 cursor-pointer border-l select-none"
       style={{
         height,
         backgroundColor: "var(--md-surface-container-low)",
-        borderColor: "var(--grid-line)",
+        borderColor: "var(--grid-header-line)",
       }}
     >
       <div
         onMouseDown={handleThumbMouseDown}
-        className="absolute left-[2px] right-[2px] rounded-full hover:opacity-95 transition-opacity"
+        className="absolute left-[2px] right-[2px] rounded-[3px] opacity-50 hover:opacity-85 transition-opacity"
         style={{
           top: thumbTop,
           height: thumbSize,
           backgroundColor: "var(--md-outline)",
-          opacity: 0.65,
         }}
       />
     </div>
@@ -171,10 +170,10 @@ export const HorizontalScrollbar: React.FC<HorizontalScrollbarProps> = ({
 
   return (
     <div
-      className="h-3 flex items-center border-t shrink-0 select-none"
+      className="h-2.5 flex items-center border-t shrink-0 select-none"
       style={{
         backgroundColor: "var(--md-surface-container-low)",
-        borderColor: "var(--grid-line)",
+        borderColor: "var(--grid-header-line)",
       }}
     >
       <div
@@ -184,19 +183,18 @@ export const HorizontalScrollbar: React.FC<HorizontalScrollbarProps> = ({
       >
         <div
           onMouseDown={handleThumbMouseDown}
-          className="absolute top-[2px] bottom-[2px] rounded-full hover:opacity-95 transition-opacity"
+          className="absolute top-[2px] bottom-[2px] rounded-[3px] opacity-50 hover:opacity-85 transition-opacity"
           style={{
             left: `${leftPercent}%`,
             width: `${thumbPercent}%`,
             backgroundColor: "var(--md-outline)",
-            opacity: 0.65,
           }}
         />
       </div>
       {/* 右下角滚动条交汇留白块 */}
       <div
-        className="w-3 h-full border-l shrink-0"
-        style={{ borderColor: "var(--grid-line)" }}
+        className="w-2.5 h-full border-l shrink-0"
+        style={{ borderColor: "var(--grid-header-line)" }}
       />
     </div>
   );

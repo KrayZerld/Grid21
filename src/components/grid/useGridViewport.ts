@@ -155,25 +155,6 @@ export function useGridViewport(
     lastVisCol,
   };
 
-  // 响应外部滚动定位请求（查找匹配跳转）
-  useEffect(() => {
-    if (!scrollRequest) return;
-    const snap = layoutSnapshotRef.current;
-    const targetTop = Math.max(
-      0,
-      Math.min(snap.maxTopRow, scrollRequest.row - Math.floor(snap.visibleRowCapacity / 3))
-    );
-    setTopRow(targetTop);
-    const targetX = snap.colOffsets[scrollRequest.col] ?? 0;
-    const colW = snap.columns[scrollRequest.col]?.width ?? 140;
-    if (
-      targetX < snap.scrollLeft ||
-      targetX + colW > snap.scrollLeft + snap.dataViewportWidth
-    ) {
-      setScrollLeft(Math.max(0, Math.min(snap.maxScrollLeft, targetX - 40)));
-    }
-  }, [scrollRequest]);
-
   const dataKey = `${sheet.sheetId}:${gridVersion}:${sheet.visibleRows}:${sheet.columns.length}`;
 
   const isRangeCached = useCallback(
@@ -322,12 +303,13 @@ export function useGridViewport(
   const triggerFetchRef = useRef(triggerFetch);
   triggerFetchRef.current = triggerFetch;
 
-  // 切换 Sheet 时立即清空旧表缓存；同表数据更新时保留旧帧直至新响应到达，避免闪白
+  // 切换 Sheet 时立即清空旧表缓存并复位滚动原点；同表数据更新时保留旧帧直至新响应到达，避免闪白
   useEffect(() => {
     epochRef.current += 1;
     inFlightRef.current = null;
     pendingTargetRef.current = null;
-    if (cacheRef.current.sheetId !== sheet.sheetId) {
+    const switchedSheet = cacheRef.current.sheetId !== sheet.sheetId;
+    if (switchedSheet) {
       cacheRef.current = {
         sheetId: sheet.sheetId,
         key: "",
@@ -335,10 +317,36 @@ export function useGridViewport(
         colCount: 0,
         rows: new Map(),
       };
+      topRowRef.current = 0;
+      scrollLeftRef.current = 0;
+      setTopRow(0);
+      setScrollLeft(0);
     }
     const snap = layoutSnapshotRef.current;
-    triggerFetchRef.current(topRowRef.current, snap.firstVisCol, snap.lastVisCol, true);
+    const startRow = switchedSheet ? 0 : topRowRef.current;
+    const startCol = switchedSheet ? 0 : snap.firstVisCol;
+    triggerFetchRef.current(startRow, startCol, snap.lastVisCol, true);
   }, [dataKey, sheet.sheetId]);
+
+  // 响应外部滚动定位请求（位于切表复位之后，避免跨表点击列定位时被切表归零覆盖）
+  useEffect(() => {
+    if (!scrollRequest) return;
+    const snap = layoutSnapshotRef.current;
+    const targetTop = Math.max(
+      0,
+      Math.min(snap.maxTopRow, scrollRequest.row - Math.floor(snap.visibleRowCapacity / 3))
+    );
+    topRowRef.current = targetTop;
+    setTopRow(targetTop);
+    const targetX = snap.colOffsets[scrollRequest.col] ?? 0;
+    const colW = snap.columns[scrollRequest.col]?.width ?? 140;
+    const curScrollLeft = scrollLeftRef.current;
+    if (targetX < curScrollLeft || targetX + colW > curScrollLeft + snap.dataViewportWidth) {
+      const nextLeft = Math.max(0, Math.min(snap.maxScrollLeft, targetX - 40));
+      scrollLeftRef.current = nextLeft;
+      setScrollLeft(nextLeft);
+    }
+  }, [scrollRequest]);
 
   // 滚动时立即检查预取边界，不再使用会饿死请求的 cancelAnimationFrame 防抖
   useEffect(() => {

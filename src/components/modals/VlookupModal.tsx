@@ -118,22 +118,16 @@ export const VlookupModal: React.FC = () => {
   const selectedCount = Object.keys(bringCols).length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div
-        className="w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
-        style={{
-          backgroundColor: "var(--md-surface-container-low)",
-          borderColor: "var(--grid-line)",
-        }}
-      >
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+      <div className="g21-modal w-full max-w-2xl rounded-[6px] overflow-hidden flex flex-col max-h-[88vh]">
         <div
-          className="px-5 py-3.5 border-b flex items-center justify-between gap-3"
-          style={{ borderColor: "var(--grid-line)" }}
+          className="px-5 py-3 border-b flex items-center justify-between gap-3"
+          style={{ borderColor: "var(--md-outline-variant)" }}
         >
-          <h2 className="text-[15px] font-semibold">多表关联</h2>
+          <h2 className="text-[14.5px] font-semibold">多表关联 (VLOOKUP / JOIN)</h2>
           <button
             onClick={() => setActiveModal(null)}
-            className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-[4px] flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -158,7 +152,7 @@ export const VlookupModal: React.FC = () => {
                     },
                   ]);
                 }}
-                className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
               >
                 {sheets.map((s) => (
                   <option key={s.sheetId} value={s.sheetId}>
@@ -186,7 +180,7 @@ export const VlookupModal: React.FC = () => {
                     },
                   ]);
                 }}
-                className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
               >
                 {sheets.map((s) => (
                   <option key={s.sheetId} value={s.sheetId}>
@@ -217,10 +211,10 @@ export const VlookupModal: React.FC = () => {
                       setOutputMode("new_sheet");
                     }
                   }}
-                  className="px-3 h-8 rounded-lg border cursor-pointer text-xs font-medium transition-colors"
+                  className="px-3 h-8 rounded-[4px] border cursor-pointer text-xs font-medium transition-colors"
                   style={{
                     borderColor:
-                      mode === m.id ? "var(--md-primary)" : "var(--grid-line)",
+                      mode === m.id ? "var(--md-primary)" : "var(--md-outline-variant)",
                     backgroundColor:
                       mode === m.id
                         ? "var(--md-primary-container)"
@@ -253,8 +247,7 @@ export const VlookupModal: React.FC = () => {
                       },
                     ])
                   }
-                  className="w-7 h-7 rounded-lg inline-flex items-center justify-center cursor-pointer hover:bg-[var(--md-surface-container-highest)] transition-colors"
-                  style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                  className="g21-btn-secondary w-7 h-7 rounded-[4px] inline-flex items-center justify-center cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -271,7 +264,7 @@ export const VlookupModal: React.FC = () => {
                       )
                     )
                   }
-                  className="g21-field flex-1 min-w-0 h-9 rounded-lg px-2.5 text-[13px]"
+                  className="g21-field flex-1 min-w-0 h-8.5 rounded-[4px] px-2.5 text-[13px]"
                 >
                   {leftSheet?.columns.map((c) => (
                     <option key={c.colId} value={c.colId}>
@@ -289,7 +282,7 @@ export const VlookupModal: React.FC = () => {
                       )
                     )
                   }
-                  className="g21-field flex-1 min-w-0 h-9 rounded-lg px-2.5 text-[13px]"
+                  className="g21-field flex-1 min-w-0 h-8.5 rounded-[4px] px-2.5 text-[13px]"
                 >
                   {rightSheet?.columns.map((c) => (
                     <option key={c.colId} value={c.colId}>
@@ -300,7 +293,7 @@ export const VlookupModal: React.FC = () => {
                 {keys.length > 1 && (
                   <button
                     onClick={() => setKeys((prev) => prev.filter((item) => item.uid !== k.uid))}
-                    className="w-8 h-8 rounded-lg flex items-center justify-center hover:text-red-500 hover:bg-[var(--md-surface-container-highest)] cursor-pointer shrink-0"
+                    className="w-8 h-8 rounded-[4px] flex items-center justify-center hover:text-[var(--md-error)] hover:bg-[var(--md-surface-container-highest)] cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -339,7 +332,7 @@ export const VlookupModal: React.FC = () => {
                       value={bringSearch}
                       onChange={(e) => setBringSearch(e.target.value)}
                       placeholder="筛选列..."
-                      className="g21-field h-7 w-40 rounded-lg pl-7 pr-2 text-xs"
+                      className="g21-field h-7 w-40 rounded-[4px] pl-7 pr-2 text-xs"
                     />
                   </div>
                 )}
@@ -358,10 +351,10 @@ export const VlookupModal: React.FC = () => {
               </div>
             </div>
             <div
-              className="max-h-48 overflow-y-auto rounded-xl border p-2.5 grid grid-cols-2 gap-1.5"
+              className="max-h-48 overflow-y-auto rounded-[5px] border p-2 grid grid-cols-2 gap-1"
               style={{
                 backgroundColor: "var(--md-surface-container-lowest)",
-                borderColor: "var(--grid-line)",
+                borderColor: "var(--md-outline-variant)",
               }}
             >
               {filteredRightCols.map((c) => {
@@ -369,7 +362,7 @@ export const VlookupModal: React.FC = () => {
                 return (
                   <div
                     key={c.colId}
-                    className="flex items-center gap-2 px-2 py-1 rounded-lg transition-colors hover:bg-[var(--md-surface-container-high)]"
+                    className="flex items-center gap-2 px-2 py-1 rounded-[4px] transition-colors hover:bg-[var(--md-surface-container-high)]"
                   >
                     <input
                       type="checkbox"
@@ -412,7 +405,7 @@ export const VlookupModal: React.FC = () => {
                 onChange={(e) =>
                   setOutputMode(e.target.value as JoinRequest["outputMode"])
                 }
-                className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
               >
                 <option value="new_sheet">生成新建表</option>
                 <option value="append_left" disabled={mode !== "vlookup"}>
@@ -427,7 +420,7 @@ export const VlookupModal: React.FC = () => {
                   value={outputName}
                   onChange={(e) => setOutputName(e.target.value)}
                   placeholder={`${leftSheet?.alias ?? "sheet"}_join`}
-                  className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                  className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
                 />
               </label>
             )}
@@ -436,23 +429,18 @@ export const VlookupModal: React.FC = () => {
 
         <div
           className="px-5 py-3 border-t flex items-center justify-end gap-2"
-          style={{ borderColor: "var(--grid-line)" }}
+          style={{ borderColor: "var(--md-outline-variant)" }}
         >
           <button
             onClick={() => setActiveModal(null)}
-            className="px-4 h-9 rounded-full text-[13px] font-medium cursor-pointer hover:bg-[var(--md-surface-container-highest)] transition-colors"
-            style={{ backgroundColor: "var(--md-surface-container-high)" }}
+            className="g21-btn-secondary px-3.5 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer"
           >
             取消
           </button>
           <button
             onClick={handleRun}
             disabled={running}
-            className="px-5 h-9 rounded-full text-[13px] font-semibold cursor-pointer disabled:opacity-50 hover:brightness-105 transition-all"
-            style={{
-              backgroundColor: "var(--md-primary)",
-              color: "var(--md-on-primary)",
-            }}
+            className="g21-btn-primary px-4 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer disabled:opacity-50"
           >
             {running ? "关联中..." : "确认"}
           </button>

@@ -7,6 +7,7 @@ use tauri::Manager;
 
 use crate::core::workspace::WorkspaceManager;
 
+#[cfg(desktop)]
 const APP_ICON_RGBA: &[u8] = include_bytes!("../icons/icon_64.rgba");
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -21,10 +22,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(workspace)
         .setup(|app| {
+            #[cfg(desktop)]
             if let Some(win) = app.get_webview_window("main") {
                 let icon = tauri::image::Image::new(APP_ICON_RGBA, 64, 64);
                 let _ = win.set_icon(icon);
             }
+            let _ = app;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -53,7 +56,6 @@ pub fn run() {
             commands::reorder_columns,
             commands::cast_column_preview,
             commands::cast_column_apply,
-            commands::append_rows,
             commands::delete_rows,
             commands::paste_tsv,
             commands::find_matches,

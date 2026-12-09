@@ -47,8 +47,12 @@ interface WorkspaceStore {
   resolvedTheme: "light" | "dark";
   showNullBadge: boolean;
   rowHeight: 30 | 36;
+  sidebarOpen: boolean;
+  sidebarWidth: number;
+  commandPaletteOpen: boolean;
   sqlDrawerOpen: boolean;
   sqlDrawerHeight: number;
+  sqlInsertRequest: { text: string; seq: number } | null;
   activeModal: ModalKind;
   heavyOpPrompt: HeavyOpPrompt | null;
   progress: ProgressPayload | null;
@@ -71,8 +75,13 @@ interface WorkspaceStore {
   setResolvedTheme: (t: "light" | "dark") => void;
   setShowNullBadge: (show: boolean) => void;
   setRowHeight: (h: 30 | 36) => void;
+  setSidebarOpen: (open: boolean) => void;
+  toggleSidebar: () => void;
+  setSidebarWidth: (w: number) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
   setSqlDrawerOpen: (open: boolean) => void;
   setSqlDrawerHeight: (h: number) => void;
+  requestSqlInsert: (text: string) => void;
   setActiveModal: (modal: ModalKind) => void;
   setHeavyOpPrompt: (prompt: HeavyOpPrompt | null) => void;
   setProgress: (progress: ProgressPayload | null) => void;
@@ -102,6 +111,53 @@ function mergePreservedColumnWidths(prevSheets: SheetMeta[], incoming: SheetMeta
   return changed ? { ...incoming, columns: mergedCols } : incoming;
 }
 
+const THEME_STORAGE_KEY = "grid21.themeMode";
+const SIDEBAR_OPEN_STORAGE_KEY = "grid21.sidebarOpen";
+
+function loadSavedSidebarOpen(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return true;
+    const saved = window.localStorage.getItem(SIDEBAR_OPEN_STORAGE_KEY);
+    if (saved === "false") return false;
+  } catch {
+    // 忽略无存储权限环境
+  }
+  return true;
+}
+
+function persistSidebarOpen(open: boolean): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, String(open));
+    }
+  } catch {
+    // 忽略无存储权限环境
+  }
+}
+
+function loadSavedThemeMode(): "system" | "light" | "dark" {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return "system";
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark" || saved === "system") {
+      return saved;
+    }
+  } catch {
+    // 忽略无存储权限环境
+  }
+  return "system";
+}
+
+function persistThemeMode(mode: "system" | "light" | "dark"): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+    }
+  } catch {
+    // 忽略无存储权限环境
+  }
+}
+
 export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   sheets: [],
   activeSheetId: null,
@@ -112,7 +168,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   selectionStats: null,
   gridVersion: 0,
 
-  themeMode: "system",
+  themeMode: loadSavedThemeMode(),
   resolvedTheme:
     typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-color-scheme: dark)").matches
@@ -120,8 +176,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
       : "light",
   showNullBadge: false,
   rowHeight: 30,
+  sidebarOpen: loadSavedSidebarOpen(),
+  sidebarWidth: 244,
+  commandPaletteOpen: false,
   sqlDrawerOpen: false,
   sqlDrawerHeight: 260,
+  sqlInsertRequest: null,
   activeModal: null,
   heavyOpPrompt: null,
   progress: null,
@@ -191,13 +251,33 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
       ),
     })),
 
-  setThemeMode: (themeMode) => set({ themeMode }),
+  setThemeMode: (themeMode) => {
+    persistThemeMode(themeMode);
+    set({ themeMode });
+  },
   setResolvedTheme: (resolvedTheme) => set({ resolvedTheme }),
   setShowNullBadge: (showNullBadge) => set({ showNullBadge }),
   setRowHeight: (rowHeight) => set({ rowHeight }),
+  setSidebarOpen: (sidebarOpen) => {
+    persistSidebarOpen(sidebarOpen);
+    set({ sidebarOpen });
+  },
+  toggleSidebar: () =>
+    set((state) => {
+      const next = !state.sidebarOpen;
+      persistSidebarOpen(next);
+      return { sidebarOpen: next };
+    }),
+  setSidebarWidth: (sidebarWidth) =>
+    set({ sidebarWidth: Math.max(196, Math.min(360, Math.round(sidebarWidth))) }),
+  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setSqlDrawerOpen: (sqlDrawerOpen) => set({ sqlDrawerOpen }),
   setSqlDrawerHeight: (sqlDrawerHeight) =>
     set({ sqlDrawerHeight: Math.max(160, Math.min(540, sqlDrawerHeight)) }),
+  requestSqlInsert: (text) =>
+    set((state) => ({
+      sqlInsertRequest: { text, seq: (state.sqlInsertRequest?.seq ?? 0) + 1 },
+    })),
   setActiveModal: (activeModal) => set({ activeModal }),
   setHeavyOpPrompt: (heavyOpPrompt) => set({ heavyOpPrompt }),
   setProgress: (progress) =>

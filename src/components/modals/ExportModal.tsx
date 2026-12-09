@@ -181,22 +181,16 @@ export const ExportModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div
-        className="w-full max-w-3xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
-        style={{
-          backgroundColor: "var(--md-surface-container-low)",
-          borderColor: "var(--grid-line)",
-        }}
-      >
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+      <div className="g21-modal w-full max-w-3xl rounded-[6px] overflow-hidden flex flex-col max-h-[90vh]">
         <div
-          className="px-5 py-3.5 border-b flex items-center justify-between gap-3"
-          style={{ borderColor: "var(--grid-line)" }}
+          className="px-5 py-3 border-b flex items-center justify-between gap-3"
+          style={{ borderColor: "var(--md-outline-variant)" }}
         >
-          <h2 className="text-[15px] font-semibold truncate">导出 {sheet.alias}</h2>
+          <h2 className="text-[14.5px] font-semibold truncate">导出 · {sheet.alias}</h2>
           <button
             onClick={() => setActiveModal(null)}
-            className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer shrink-0"
+            className="w-7 h-7 rounded-[4px] flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -209,8 +203,11 @@ export const ExportModal: React.FC = () => {
             {templates.map((t) => (
               <div
                 key={t.id}
-                className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg text-xs cursor-pointer hover:brightness-105"
-                style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-[4px] border text-xs cursor-pointer hover:bg-[var(--md-surface-container-high)]"
+                style={{
+                  backgroundColor: "var(--md-surface-container-lowest)",
+                  borderColor: "var(--md-outline-variant)",
+                }}
                 onClick={() => applyTemplate(t)}
               >
                 <span>{t.name}</span>
@@ -234,16 +231,12 @@ export const ExportModal: React.FC = () => {
                 value={tplName}
                 onChange={(e) => setTplName(e.target.value)}
                 placeholder="新模板名称"
-                className="g21-field w-36 h-8 rounded-lg px-2.5 text-xs"
+                className="g21-field w-36 h-7.5 rounded-[4px] px-2.5 text-xs"
               />
               <Tooltip label="存为模板">
                 <button
                   onClick={handleSaveTemplate}
-                  className="w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer hover:brightness-105 transition-all"
-                  style={{
-                    backgroundColor: "var(--md-secondary-container)",
-                    color: "var(--md-on-secondary-container)",
-                  }}
+                  className="g21-btn-secondary w-7.5 h-7.5 rounded-[4px] inline-flex items-center justify-center cursor-pointer"
                 >
                   <BookmarkPlus className="w-4 h-4" />
                 </button>
@@ -264,10 +257,10 @@ export const ExportModal: React.FC = () => {
                   <button
                     key={f.id}
                     onClick={() => setFormat(f.id as ExportConfig["format"])}
-                    className="h-9 rounded-lg border text-xs font-medium cursor-pointer transition-colors"
+                    className="h-8.5 rounded-[4px] border text-xs font-medium cursor-pointer transition-colors"
                     style={{
                       borderColor:
-                        format === f.id ? "var(--md-primary)" : "var(--grid-line)",
+                        format === f.id ? "var(--md-primary)" : "var(--md-outline-variant)",
                       backgroundColor:
                         format === f.id
                           ? "var(--md-primary-container)"
@@ -290,7 +283,7 @@ export const ExportModal: React.FC = () => {
                 <select
                   value={useActiveView ? "view" : "all"}
                   onChange={(e) => setUseActiveView(e.target.value === "view")}
-                  className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                  className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
                 >
                   <option value="view">当前筛选视图 ({sheet.visibleRows.toLocaleString()} 行)</option>
                   <option value="all">完整表 ({sheet.totalRows.toLocaleString()} 行)</option>
@@ -302,10 +295,10 @@ export const ExportModal: React.FC = () => {
           {/* 格式专属定制项 */}
           {format === "csv" && (
             <div
-              className="grid grid-cols-4 gap-3 p-3.5 rounded-xl border"
+              className="grid grid-cols-4 gap-3 p-3.5 rounded-[5px] border"
               style={{
                 backgroundColor: "var(--md-surface-container)",
-                borderColor: "var(--grid-line)",
+                borderColor: "var(--md-outline-variant)",
               }}
             >
               <label className="space-y-1.5">
@@ -313,7 +306,7 @@ export const ExportModal: React.FC = () => {
                 <select
                   value={delimiter}
                   onChange={(e) => setDelimiter(e.target.value)}
-                  className="g21-field w-full h-8 rounded-lg px-2 text-xs"
+                  className="g21-field w-full h-8 rounded-[4px] px-2 text-xs"
                 >
                   <option value=",">逗号 (,)</option>
                   <option value={"\t"}>制表符 (\t)</option>
@@ -326,7 +319,7 @@ export const ExportModal: React.FC = () => {
                 <select
                   value={encoding}
                   onChange={(e) => setEncoding(e.target.value as ExportConfig["encoding"])}
-                  className="g21-field w-full h-8 rounded-lg px-2 text-xs"
+                  className="g21-field w-full h-8 rounded-[4px] px-2 text-xs"
                 >
                   <option value="utf8-bom">UTF-8 BOM</option>
                   <option value="utf8">UTF-8</option>
@@ -339,7 +332,7 @@ export const ExportModal: React.FC = () => {
                   value={nullRepr}
                   onChange={(e) => setNullRepr(e.target.value)}
                   placeholder='默认 ""'
-                  className="g21-field w-full h-8 rounded-lg px-2 text-xs"
+                  className="g21-field w-full h-8 rounded-[4px] px-2 text-xs"
                 />
               </label>
               <label className="flex items-end pb-1.5 gap-2 cursor-pointer text-xs">
@@ -355,10 +348,10 @@ export const ExportModal: React.FC = () => {
 
           {format === "xlsx" && (
             <div
-              className="grid grid-cols-2 gap-3 p-3.5 rounded-xl border"
+              className="grid grid-cols-2 gap-3 p-3.5 rounded-[5px] border"
               style={{
                 backgroundColor: "var(--md-surface-container)",
-                borderColor: "var(--grid-line)",
+                borderColor: "var(--md-outline-variant)",
               }}
             >
               <label className="space-y-1.5">
@@ -366,7 +359,7 @@ export const ExportModal: React.FC = () => {
                 <select
                   value={xlsxSplitMode}
                   onChange={(e) => setXlsxSplitMode(e.target.value as "sheets" | "files")}
-                  className="g21-field w-full h-8 rounded-lg px-2.5 text-xs"
+                  className="g21-field w-full h-8 rounded-[4px] px-2.5 text-xs"
                 >
                   <option value="files">拆分为多个文件</option>
                   <option value="sheets">拆分为多个表</option>
@@ -392,7 +385,7 @@ export const ExportModal: React.FC = () => {
                   }}
                   min={1}
                   max={1048500}
-                  className="g21-field w-full h-8 rounded-lg px-2.5 text-xs"
+                  className="g21-field w-full h-8 rounded-[4px] px-2.5 text-xs"
                 />
               </label>
             </div>
@@ -400,10 +393,10 @@ export const ExportModal: React.FC = () => {
 
           {format === "parquet" && (
             <div
-              className="p-3.5 rounded-xl border flex items-center gap-4 text-xs"
+              className="p-3.5 rounded-[5px] border flex items-center gap-4 text-xs"
               style={{
                 backgroundColor: "var(--md-surface-container)",
-                borderColor: "var(--grid-line)",
+                borderColor: "var(--md-outline-variant)",
               }}
             >
               <span className="font-medium opacity-85">压缩算法</span>
@@ -424,10 +417,10 @@ export const ExportModal: React.FC = () => {
           <div className="space-y-1.5">
             <div className="font-medium opacity-85">导出字段</div>
             <div
-              className="max-h-56 overflow-y-auto rounded-xl border"
+              className="max-h-56 overflow-y-auto rounded-[5px] border"
               style={{
                 backgroundColor: "var(--md-surface-container-lowest)",
-                borderColor: "var(--grid-line)",
+                borderColor: "var(--md-outline-variant)",
               }}
             >
               <table className="w-full text-left border-collapse text-xs">
@@ -609,23 +602,18 @@ export const ExportModal: React.FC = () => {
 
         <div
           className="px-5 py-3 border-t flex items-center justify-end gap-2"
-          style={{ borderColor: "var(--grid-line)" }}
+          style={{ borderColor: "var(--md-outline-variant)" }}
         >
           <button
             onClick={() => setActiveModal(null)}
-            className="px-4 h-9 rounded-full text-[13px] font-medium cursor-pointer hover:bg-[var(--md-surface-container-highest)] transition-colors"
-            style={{ backgroundColor: "var(--md-surface-container-high)" }}
+            className="g21-btn-secondary px-3.5 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer"
           >
             取消
           </button>
           <button
             onClick={handleExport}
             disabled={exporting}
-            className="px-5 h-9 rounded-full text-[13px] font-semibold cursor-pointer disabled:opacity-50 hover:brightness-105 transition-all"
-            style={{
-              backgroundColor: "var(--md-primary)",
-              color: "var(--md-on-primary)",
-            }}
+            className="g21-btn-primary px-4 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer disabled:opacity-50"
           >
             {exporting ? "导出中..." : "确认"}
           </button>

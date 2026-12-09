@@ -88,6 +88,7 @@ fn is_forbidden_function_or_catalog(name: &str) -> bool {
     if upper.starts_with("READ_")
         || upper.starts_with("DUCKDB_")
         || upper.starts_with("SNIFF_")
+        || upper.starts_with("PRAGMA_")
         || upper.ends_with("_SCAN")
         || upper.ends_with("_SCAN_AUTO")
         || upper.ends_with("_METADATA")
@@ -96,7 +97,10 @@ fn is_forbidden_function_or_catalog(name: &str) -> bool {
     }
     matches!(
         upper.as_str(),
-        "GLOB"
+        "QUERY"
+            | "QUERY_TABLE"
+            | "PARQUET_BLOOM_PROBE"
+            | "GLOB"
             | "PARQUET_SCHEMA"
             | "CURRENT_SETTING"
             | "GETENV"
@@ -110,11 +114,22 @@ fn is_forbidden_function_or_catalog(name: &str) -> bool {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClauseState {
+    Other,
+    RelationSource,
+    JoinPredicate,
+}
+
 fn is_relation_clause_entry(word: &str) -> bool {
     matches!(
         word,
         "FROM" | "JOIN" | "DESCRIBE" | "SUMMARIZE" | "PIVOT" | "UNPIVOT" | "SHOW" | "TABLE"
     )
+}
+
+fn is_join_predicate_entry(word: &str) -> bool {
+    matches!(word, "ON" | "USING")
 }
 
 fn is_relation_clause_exit(word: &str) -> bool {
@@ -128,8 +143,6 @@ fn is_relation_clause_exit(word: &str) -> bool {
             | "OFFSET"
             | "QUALIFY"
             | "WINDOW"
-            | "ON"
-            | "USING"
             | "UNION"
             | "INTERSECT"
             | "EXCEPT"
@@ -138,7 +151,6 @@ fn is_relation_clause_exit(word: &str) -> bool {
             | "SET"
             | "INTO"
             | "FOR"
-            | "IN"
     )
 }
 
@@ -310,8 +322,7 @@ fn lex_and_strip_sql(input: &str) -> GridResult<(String, Vec<SqlToken>)> {
                 i = j + 1;
                 let mut closed = false;
                 while i < len {
-                    if i + tag_chars.len() <= len
-                        && chars[i..i + tag_chars.len()] == tag_chars[..]
+                    if i + tag_chars.len() <= len && chars[i..i + tag_chars.len()] == tag_chars[..]
                     {
                         out.push_str(&tag);
                         i += tag_chars.len();
@@ -390,18 +401,24 @@ pub fn validate_readonly_sql(raw_sql: &str) -> GridResult<String> {
     }
 
     if first_word == "SHOW" {
-        if let Some(SqlToken::Word(next_w)) = tokens.get(1) {
-            if matches!(next_w.as_str(), "ALL" | "TABLES" | "DATABASES") {
-                return Err(GridError::SqlReadOnlyViolation(
-                    "安全限制：禁止使用 SHOW TABLES / SHOW ALL TABLES 枚举系统与内部物理表，请在左侧表列表查看可用表".into(),
-                ));
-            }
+        let allow_show_table = tokens.len() == 2
+            && match &tokens[1] {
+                SqlToken::QuotedIdent(_) => true,
+                SqlToken::Word(w) => !matches!(
+                    w.as_str(),
+                    "ALL" | "TABLES" | "DATABASES" | "VARIABLES" | "SETTINGS"
+                ),
+                _ => false,
+            };
+        if !allow_show_table {
+            return Err(GridError::SqlReadOnlyViolation(
+                "安全限制：SHOW 仅支持查看单张工作表结构（如 SHOW \"表名\"），禁止枚举系统与内部物理表".into(),
+            ));
         }
     }
 
     let mut paren_depth: i32 = 0;
-    let mut in_relation_source = false;
-    let mut fn_arg_depth: Option<i32> = None;
+    let mut clause_stack: Vec<ClauseState> = vec![ClauseState::Other];
 
     for (idx, tok) in tokens.iter().enumerate() {
         match tok {
@@ -423,11 +440,13 @@ pub fn validate_readonly_sql(raw_sql: &str) -> GridResult<String> {
                         "禁止直接访问 Grid21 内部系统表".into(),
                     ));
                 }
-                if fn_arg_depth.is_none() {
+                if let Some(top) = clause_stack.last_mut() {
                     if is_relation_clause_entry(w) {
-                        in_relation_source = true;
+                        *top = ClauseState::RelationSource;
+                    } else if is_join_predicate_entry(w) && *top == ClauseState::RelationSource {
+                        *top = ClauseState::JoinPredicate;
                     } else if is_relation_clause_exit(w) {
-                        in_relation_source = false;
+                        *top = ClauseState::Other;
                     }
                 }
             }
@@ -445,25 +464,38 @@ pub fn validate_readonly_sql(raw_sql: &str) -> GridResult<String> {
                 }
             }
             SqlToken::StringLit => {
-                // 拦截所有表关系源上下文中的隐式本地文件扫描（含 FROM t, 'a.csv' / FROM ('a.csv') / DESCRIBE 'a.csv' / SUMMARIZE 'a.csv'）
-                if in_relation_source && fn_arg_depth.is_none() {
+                // 拦截所有表关系源上下文中的隐式本地文件扫描（含表函数参数内嵌套子查询 FROM 'a.csv'）
+                let cur_state = clause_stack.last().copied().unwrap_or(ClauseState::Other);
+                if cur_state == ClauseState::RelationSource {
                     return Err(GridError::SqlReadOnlyViolation(
                         "安全限制：禁止在查询中直接读取本地文件路径，请通过文件导入功能加载数据"
                             .into(),
                     ));
                 }
             }
-            SqlToken::Symbol('(') => {
-                if in_relation_source && fn_arg_depth.is_none() {
-                    let is_table_fn_call = idx > 0
-                        && matches!(
-                            &tokens[idx - 1],
-                            SqlToken::Word(prev) if !is_relation_modifier_word(prev)
-                        );
-                    if is_table_fn_call {
-                        fn_arg_depth = Some(paren_depth);
+            SqlToken::Symbol(',') => {
+                if let Some(top) = clause_stack.last_mut() {
+                    if *top == ClauseState::JoinPredicate {
+                        *top = ClauseState::RelationSource;
                     }
                 }
+            }
+            SqlToken::Symbol('(') => {
+                let cur_state = clause_stack.last().copied().unwrap_or(ClauseState::Other);
+                let is_table_fn_call = cur_state == ClauseState::RelationSource
+                    && idx > 0
+                    && matches!(
+                        &tokens[idx - 1],
+                        SqlToken::Word(prev) if !is_relation_modifier_word(prev)
+                    );
+                // 表函数直接实参压入 Other（放行普通字符串实参，同时内部子查询遇到 FROM/JOIN 仍会切回 RelationSource 并拦截路径）；
+                // 普通关系源括号继承 RelationSource（拦截 FROM ('a.csv')）。
+                let next_state = match cur_state {
+                    ClauseState::RelationSource if is_table_fn_call => ClauseState::Other,
+                    ClauseState::RelationSource => ClauseState::RelationSource,
+                    ClauseState::JoinPredicate | ClauseState::Other => ClauseState::Other,
+                };
+                clause_stack.push(next_state);
                 paren_depth += 1;
             }
             SqlToken::Symbol(')') => {
@@ -473,9 +505,7 @@ pub fn validate_readonly_sql(raw_sql: &str) -> GridResult<String> {
                         "SQL 语法错误：存在多余的闭合右括号 ')'".into(),
                     ));
                 }
-                if fn_arg_depth == Some(paren_depth) {
-                    fn_arg_depth = None;
-                }
+                clause_stack.pop();
             }
             SqlToken::Symbol(_) => {}
         }
@@ -550,7 +580,10 @@ pub fn execute_sql_query(
         }
 
         let stage_rows: u64 = query_conn.query_row(
-            &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(stage_guard.name())),
+            &format!(
+                "SELECT COUNT(*)::UBIGINT FROM {}",
+                quote_ident(stage_guard.name())
+            ),
             [],
             |r| r.get(0),
         )?;
@@ -622,7 +655,10 @@ pub fn execute_sql_query(
         drop(stage_guard);
 
         let total_rows: u64 = query_conn.query_row(
-            &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(phys_guard.name())),
+            &format!(
+                "SELECT COUNT(*)::UBIGINT FROM {}",
+                quote_ident(phys_guard.name())
+            ),
             [],
             |r| r.get(0),
         )?;

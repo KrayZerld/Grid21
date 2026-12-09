@@ -103,7 +103,9 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
         return Err(GridError::InvalidArgument("请至少选择一对关联键".into()));
     }
     if req.bring_cols.is_empty() {
-        return Err(GridError::InvalidArgument("请至少选择一列从右表带回".into()));
+        return Err(GridError::InvalidArgument(
+            "请至少选择一列从右表带回".into(),
+        ));
     }
     // 严格收紧：标准 LEFT JOIN 在右表键重复时会膨胀主表行数，因此 append_left 仅允许 vlookup 严格模式
     if req.output_mode == "append_left" && req.mode != "vlookup" {
@@ -147,7 +149,11 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
         if !left_meta.columns.iter().any(|c| c.col_id == k.left_col_id) {
             return Err(GridError::ColumnNotFound(k.left_col_id.clone()));
         }
-        if !right_meta.columns.iter().any(|c| c.col_id == k.right_col_id) {
+        if !right_meta
+            .columns
+            .iter()
+            .any(|c| c.col_id == k.right_col_id)
+        {
             return Err(GridError::ColumnNotFound(k.right_col_id.clone()));
         }
     }
@@ -276,7 +282,10 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
         WorkspaceManager::next_sheet_id()
     };
     let target_phys = WorkspaceManager::phys_table_name(&target_sheet_id);
-    let stage_table = format!("__g21_jstage_{}", &Uuid::new_v4().simple().to_string()[..10]);
+    let stage_table = format!(
+        "__g21_jstage_{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    );
     let mut stage_guard = TempTableGuard::new(&work_conn, stage_table.clone());
 
     let build_sql = format!(
@@ -430,7 +439,9 @@ pub fn preview_dedup(
     key_col_ids: &[String],
 ) -> GridResult<DedupPreviewResult> {
     if key_col_ids.is_empty() {
-        return Err(GridError::InvalidArgument("请至少勾选一列作为去重判定键".into()));
+        return Err(GridError::InvalidArgument(
+            "请至少勾选一列作为去重判定键".into(),
+        ));
     }
     let (meta, work_conn) = {
         let mut inner = ws
@@ -486,7 +497,9 @@ pub fn preview_dedup(
 pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupResult> {
     let t0 = std::time::Instant::now();
     if req.key_col_ids.is_empty() {
-        return Err(GridError::InvalidArgument("请至少勾选一列作为去重判定键".into()));
+        return Err(GridError::InvalidArgument(
+            "请至少勾选一列作为去重判定键".into(),
+        ));
     }
 
     // 1. 短锁内 flush + 校验 + 记录乐观修订号 + 克隆独立连接
@@ -571,7 +584,10 @@ pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupRe
     ))?;
 
     let remaining_rows: u64 = work_conn.query_row(
-        &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(kept_guard.name())),
+        &format!(
+            "SELECT COUNT(*)::UBIGINT FROM {}",
+            quote_ident(kept_guard.name())
+        ),
         [],
         |r| r.get(0),
     )?;
@@ -591,7 +607,10 @@ pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupRe
             ranked = quote_ident(ranked_guard.name())
         ))?;
         let dup_rows: u64 = work_conn.query_row(
-            &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(dup_guard.name())),
+            &format!(
+                "SELECT COUNT(*)::UBIGINT FROM {}",
+                quote_ident(dup_guard.name())
+            ),
             [],
             |r| r.get(0),
         )?;
@@ -782,7 +801,9 @@ pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupRe
 pub fn run_merge_sheets(ws: &WorkspaceManager, req: MergeRequest) -> GridResult<MergeResult> {
     let t0 = std::time::Instant::now();
     if req.sheet_ids.len() < 2 {
-        return Err(GridError::InvalidArgument("请至少选择 2 张表进行合并".into()));
+        return Err(GridError::InvalidArgument(
+            "请至少选择 2 张表进行合并".into(),
+        ));
     }
     if req.output_columns.is_empty() {
         return Err(GridError::InvalidArgument("请至少勾选 1 个输出字段".into()));
@@ -827,9 +848,8 @@ pub fn run_merge_sheets(ws: &WorkspaceManager, req: MergeRequest) -> GridResult<
     };
 
     // 2. 严格校验交集列并推导统一目标类型（完全一致保留原类型，存在差异统一 VARCHAR）
-    let mut out_columns: Vec<ColumnMeta> = Vec::with_capacity(
-        req.output_columns.len() + usize::from(req.include_source_column),
-    );
+    let mut out_columns: Vec<ColumnMeta> =
+        Vec::with_capacity(req.output_columns.len() + usize::from(req.include_source_column));
     let mut per_sheet_col_ids: Vec<Vec<String>> =
         vec![Vec::with_capacity(req.output_columns.len()); source_metas.len()];
 
@@ -939,7 +959,10 @@ pub fn run_merge_sheets(ws: &WorkspaceManager, req: MergeRequest) -> GridResult<
     work_conn.execute_batch(&create_sql)?;
 
     let total_rows: u64 = work_conn.query_row(
-        &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(phys_guard.name())),
+        &format!(
+            "SELECT COUNT(*)::UBIGINT FROM {}",
+            quote_ident(phys_guard.name())
+        ),
         [],
         |r| r.get(0),
     )?;

@@ -63,11 +63,16 @@ impl SheetDeltaState {
 
     /// 零堆分配查询单元格覆写值
     pub fn get_override(&self, orig_rid: u64, col_id: &str) -> Option<&Option<String>> {
-        self.pending.get(&orig_rid).and_then(|cols| cols.get(col_id))
+        self.pending
+            .get(&orig_rid)
+            .and_then(|cols| cols.get(col_id))
     }
 
     pub fn set_override(&mut self, orig_rid: u64, col_id: String, val: Option<String>) {
-        self.pending.entry(orig_rid).or_default().insert(col_id, val);
+        self.pending
+            .entry(orig_rid)
+            .or_default()
+            .insert(col_id, val);
     }
 
     pub fn iter_entries(&self) -> impl Iterator<Item = (u64, &str, &Option<String>)> {

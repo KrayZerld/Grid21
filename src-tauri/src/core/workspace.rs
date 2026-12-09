@@ -12,7 +12,7 @@ use crate::core::delta::{flush_sheet_delta, SheetDeltaState};
 use crate::core::error::{GridError, GridResult};
 use crate::core::session::SessionContext;
 use crate::core::types::{
-    quote_ident, sanitize_alias, ColumnMeta, ExportTemplate, SheetMeta, SqlSnippet,
+    quote_ident, sanitize_alias, ColumnMeta, ColumnType, ExportTemplate, SheetMeta, SqlSnippet,
 };
 
 pub struct WorkspaceInner {
@@ -40,8 +40,7 @@ impl WorkspaceInner {
         }
         if self.sheet_revision(sheet_id) != expected {
             return Err(GridError::InvalidArgument(
-                "目标表在计算期间已被其他操作修改，为避免覆盖最新更改已取消本次替换，请重试"
-                    .into(),
+                "目标表在计算期间已被其他操作修改，为避免覆盖最新更改已取消本次替换，请重试".into(),
             ));
         }
         Ok(())
@@ -163,11 +162,7 @@ impl WorkspaceManager {
 
     pub fn ensure_unique_alias(sheets: &[SheetMeta], desired: &str) -> String {
         let base = sanitize_alias(desired);
-        let exists = |cand: &str| {
-            sheets
-                .iter()
-                .any(|s| s.alias.eq_ignore_ascii_case(cand))
-        };
+        let exists = |cand: &str| sheets.iter().any(|s| s.alias.eq_ignore_ascii_case(cand));
         if !exists(&base) {
             return base;
         }
@@ -274,6 +269,97 @@ impl WorkspaceManager {
             .lock()
             .map_err(|e| GridError::Internal(e.to_string()))?;
         Ok(inner.sheets.iter().any(|s| s.is_dirty))
+    }
+
+    pub fn create_blank_sheet(
+        &self,
+        name: Option<&str>,
+        row_count: Option<u64>,
+        col_count: Option<usize>,
+    ) -> GridResult<SheetMeta> {
+        let rows = row_count.unwrap_or(100).clamp(1, 100_000);
+        let cols = col_count.unwrap_or(8).clamp(1, 100);
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+
+        let sheet_id = Self::next_sheet_id();
+        let phys = Self::phys_table_name(&sheet_id);
+        let mut columns = Vec::with_capacity(cols);
+        let mut defs = Vec::with_capacity(cols + 1);
+        let mut nulls = Vec::with_capacity(cols);
+        defs.push("__rid BIGINT".to_string());
+        for i in 0..cols {
+            let cid = format!("c{}", i);
+            defs.push(format!("{} VARCHAR", quote_ident(&cid)));
+            nulls.push("NULL::VARCHAR".to_string());
+            columns.push(ColumnMeta {
+                col_id: cid,
+                name: (i + 1).to_string(),
+                data_type: ColumnType::Varchar,
+                width: 140.0,
+            });
+        }
+
+        let alias = match name
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("sheet"))
+        {
+            Some(custom) => Self::ensure_unique_alias(&inner.sheets, custom),
+            None => {
+                let mut idx = 1usize;
+                loop {
+                    let cand = format!("Sheet{}", idx);
+                    if !inner
+                        .sheets
+                        .iter()
+                        .any(|s| s.alias.eq_ignore_ascii_case(&cand))
+                    {
+                        break cand;
+                    }
+                    idx += 1;
+                }
+            }
+        };
+        let meta = SheetMeta {
+            sheet_id: sheet_id.clone(),
+            alias,
+            columns,
+            total_rows: rows,
+            visible_rows: rows,
+            is_dirty: false,
+            has_active_view: false,
+            sort_specs: Vec::new(),
+            filter_specs: Vec::new(),
+            import_spec: None,
+            can_undo: false,
+            can_redo: false,
+            import_warnings: Vec::new(),
+        };
+
+        let tx_res: GridResult<()> = (|| {
+            inner.conn.execute_batch("BEGIN TRANSACTION;")?;
+            inner.conn.execute_batch(&format!(
+                "CREATE TABLE {phys} ({defs});
+                 INSERT INTO {phys} SELECT i::BIGINT, {nulls} FROM range({rows}) t(i);",
+                phys = quote_ident(&phys),
+                defs = defs.join(", "),
+                nulls = nulls.join(", "),
+                rows = rows
+            ))?;
+            Self::sync_sheet_view(&inner.conn, &meta)?;
+            inner.conn.execute_batch("COMMIT;")?;
+            Ok(())
+        })();
+        if let Err(err) = tx_res {
+            let _ = inner.conn.execute_batch("ROLLBACK;");
+            return Err(err);
+        }
+
+        inner.sheets.push(meta.clone());
+        inner.deltas.entry(sheet_id).or_default();
+        Ok(meta)
     }
 
     pub fn rename_sheet(&self, sheet_id: &str, new_alias_raw: &str) -> GridResult<SheetMeta> {
@@ -386,7 +472,10 @@ impl WorkspaceManager {
         self.read_export_templates_unlocked()
     }
 
-    pub fn save_export_template(&self, template: ExportTemplate) -> GridResult<Vec<ExportTemplate>> {
+    pub fn save_export_template(
+        &self,
+        template: ExportTemplate,
+    ) -> GridResult<Vec<ExportTemplate>> {
         let _guard = self
             .config_lock
             .lock()

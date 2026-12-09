@@ -221,7 +221,11 @@ where
                 }
             }
 
-            on_progress("export", Some(30.0), "正在使用 DuckDB 多线程写出 Parquet...");
+            on_progress(
+                "export",
+                Some(30.0),
+                "正在使用 DuckDB 多线程写出 Parquet...",
+            );
             let select_list = build_projection_sql(&selected_fields, "p", false);
             let query = build_source_query(&meta, cfg.use_active_view, &select_list);
             let comp = match cfg.parquet_compression.to_ascii_lowercase().as_str() {
@@ -274,46 +278,44 @@ where
             };
 
             let mut line_buf = String::with_capacity(selected_fields.len() * 24 + 8);
-            let write_record = |w: &mut BufWriter<File>,
-                                buf: &mut String,
-                                fields: &[String]|
-             -> GridResult<()> {
-                buf.clear();
-                for (i, val) in fields.iter().enumerate() {
-                    let val = val.as_str();
-                    if i > 0 {
-                        buf.push_str(delim);
-                    }
-                    let must_quote = cfg.quote_all
-                        || val.contains(delim)
-                        || val.contains('"')
-                        || val.contains('\n')
-                        || val.contains('\r');
-                    if must_quote {
-                        buf.push('"');
-                        if val.contains('"') {
-                            for part in val.split('"') {
-                                buf.push_str(part);
-                                buf.push_str("\"\"");
+            let write_record =
+                |w: &mut BufWriter<File>, buf: &mut String, fields: &[String]| -> GridResult<()> {
+                    buf.clear();
+                    for (i, val) in fields.iter().enumerate() {
+                        let val = val.as_str();
+                        if i > 0 {
+                            buf.push_str(delim);
+                        }
+                        let must_quote = cfg.quote_all
+                            || val.contains(delim)
+                            || val.contains('"')
+                            || val.contains('\n')
+                            || val.contains('\r');
+                        if must_quote {
+                            buf.push('"');
+                            if val.contains('"') {
+                                for part in val.split('"') {
+                                    buf.push_str(part);
+                                    buf.push_str("\"\"");
+                                }
+                                buf.truncate(buf.len() - 2);
+                            } else {
+                                buf.push_str(val);
                             }
-                            buf.truncate(buf.len() - 2);
+                            buf.push('"');
                         } else {
                             buf.push_str(val);
                         }
-                        buf.push('"');
-                    } else {
-                        buf.push_str(val);
                     }
-                }
-                buf.push_str("\r\n");
-                if use_gbk {
-                    let (encoded, _, _had_errors) = GB18030.encode(buf);
-                    w.write_all(&encoded)?;
-                } else {
-                    w.write_all(buf.as_bytes())?;
-                }
-                Ok(())
-            };
+                    buf.push_str("\r\n");
+                    if use_gbk {
+                        let (encoded, _, _had_errors) = GB18030.encode(buf);
+                        w.write_all(&encoded)?;
+                    } else {
+                        w.write_all(buf.as_bytes())?;
+                    }
+                    Ok(())
+                };
 
             let headers: Vec<String> = selected_fields
                 .iter()
@@ -474,7 +476,12 @@ where
                                 GridError::InvalidArgument("列索引超出 Excel 范围".into())
                             })?;
                             worksheet
-                                .write_string_with_format(0, col_u16, &f.output_name, &header_format)
+                                .write_string_with_format(
+                                    0,
+                                    col_u16,
+                                    &f.output_name,
+                                    &header_format,
+                                )
                                 .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                         }
                         row_in_sheet = 1;
@@ -570,7 +577,10 @@ where
                         on_progress(
                             "export_xlsx",
                             Some(pct.min(98.0)),
-                            &format!("Excel 已流式写出 {} / {} 行...", exported_rows, total_expected),
+                            &format!(
+                                "Excel 已流式写出 {} / {} 行...",
+                                exported_rows, total_expected
+                            ),
                         );
                     }
                 }

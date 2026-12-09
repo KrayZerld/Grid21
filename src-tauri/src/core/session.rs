@@ -74,7 +74,11 @@ impl SessionContext {
                 } else {
                     let db_path = path.join("session.duckdb");
                     if db_path.exists() {
-                        OpenOptions::new().read(true).write(true).open(&db_path).is_ok()
+                        OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(&db_path)
+                            .is_ok()
                     } else {
                         true
                     }
@@ -111,9 +115,9 @@ impl SessionContext {
             .read(true)
             .write(true)
             .open(&lock_path)?;
-        lock_file.try_lock().map_err(|e| {
-            GridError::Internal(format!("无法获取临时会话目录独占锁: {}", e))
-        })?;
+        lock_file
+            .try_lock()
+            .map_err(|e| GridError::Internal(format!("无法获取临时会话目录独占锁: {}", e)))?;
 
         let db_path = session_dir.join("session.duckdb");
 

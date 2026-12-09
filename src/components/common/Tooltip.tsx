@@ -70,7 +70,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
         createPortal(
           <div
             role="tooltip"
-            className="fixed z-[9999] pointer-events-none px-2.5 py-1 rounded-lg border shadow-lg text-xs font-medium whitespace-nowrap"
+            className="fixed z-[9999] pointer-events-none px-2 py-1 rounded-[4px] border text-[11px] font-medium whitespace-nowrap"
             style={{
               left: pos.x,
               top: pos.y,
@@ -78,9 +78,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
                 pos.actualSide === "bottom"
                   ? "translate(-50%, 0)"
                   : "translate(-50%, -100%)",
-              backgroundColor: "var(--md-surface-container-highest)",
+              backgroundColor: "var(--md-surface-container-lowest)",
               borderColor: "var(--md-outline-variant)",
               color: "var(--md-on-surface)",
+              boxShadow: "var(--g21-shadow-popover)",
             }}
           >
             {label}

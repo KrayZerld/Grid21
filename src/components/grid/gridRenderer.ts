@@ -4,14 +4,48 @@ import { findColAtX } from "../../utils/scrollMath";
 export const HEADER_HEIGHT = 34;
 export const ADD_COL_WIDTH = 36;
 export const FILL_HANDLE_SIZE = 6;
-export const CELL_PAD_X = 8;
+export const CELL_PAD_X = 9;
 
-const FONT_TEXT = '13.5px "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
-const FONT_NUM = '13px "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace';
-const FONT_HEADER = '600 13px "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
-const FONT_BADGE = '500 11px "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace';
-const FONT_ROWNUM = '12px "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace';
-const FONT_NULL = 'italic 12px "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+const FONT_TEXT = '13px "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+const FONT_NUM = '12.5px "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace';
+const FONT_HEADER = '600 12px "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+const FONT_BADGE = '500 10px "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace';
+const FONT_ROWNUM = '11px "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace';
+const FONT_NULL = '500 10.5px "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace';
+
+function fillRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+  ctx.fill();
+}
+
+function strokeRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+  ctx.stroke();
+}
 
 export function typeBadge(t: ColumnType): string {
   switch (t) {
@@ -20,9 +54,9 @@ export function typeBadge(t: ColumnType): string {
     case "DOUBLE":
       return "1.2";
     case "DATE":
-      return "日期";
+      return "DATE";
     case "TIMESTAMP":
-      return "时间";
+      return "TIME";
     case "BOOLEAN":
       return "T/F";
     default:
@@ -91,7 +125,9 @@ interface GridPalette {
   cHeaderHover: string;
   cHeaderActive: string;
   cLine: string;
+  cLineV: string;
   cHeaderLine: string;
+  cHeaderRule: string;
   cText: string;
   cMuted: string;
   cNull: string;
@@ -100,6 +136,14 @@ interface GridPalette {
   cDelta: string;
   cHoverRow: string;
   cPrimary: string;
+  cBadgeTextBg: string;
+  cBadgeTextFg: string;
+  cBadgeNumBg: string;
+  cBadgeNumFg: string;
+  cBadgeDateBg: string;
+  cBadgeDateFg: string;
+  cBadgeBoolBg: string;
+  cBadgeBoolFg: string;
 }
 
 let cachedThemeKey: string | null = null;
@@ -111,26 +155,54 @@ function getGridPalette(themeKey: string): GridPalette {
   }
   const cs = getComputedStyle(document.documentElement);
   const palette: GridPalette = {
-    cCanvasVoid: cs.getPropertyValue("--md-surface-container-lowest").trim() || "#f7f8fc",
-    cBg: cs.getPropertyValue("--grid-bg").trim() || "#ffffff",
-    cZebra: cs.getPropertyValue("--grid-zebra").trim() || "#fafbfe",
-    cHeaderBg: cs.getPropertyValue("--grid-header-bg").trim() || "#f1f3f9",
-    cHeaderHover: cs.getPropertyValue("--grid-header-hover").trim() || "#e6ebf7",
-    cHeaderActive: cs.getPropertyValue("--grid-header-active-bg").trim() || "#dae2ff",
-    cLine: cs.getPropertyValue("--grid-line").trim() || "#e4e7f0",
-    cHeaderLine: cs.getPropertyValue("--grid-header-line").trim() || "#d4d9e6",
-    cText: cs.getPropertyValue("--grid-text").trim() || "#1a1b21",
-    cMuted: cs.getPropertyValue("--grid-muted").trim() || "#6c7080",
-    cNull: cs.getPropertyValue("--grid-null-text").trim() || "#a5abc0",
-    cSelFill: cs.getPropertyValue("--grid-selection-fill").trim() || "rgba(20,108,67,0.11)",
-    cSelBorder: cs.getPropertyValue("--grid-selection-border").trim() || "#198754",
-    cDelta: cs.getPropertyValue("--grid-delta-dot").trim() || "#d97706",
-    cHoverRow: cs.getPropertyValue("--grid-row-hover").trim() || "rgba(20,108,67,0.045)",
-    cPrimary: cs.getPropertyValue("--md-primary").trim() || "#146c43",
+    cCanvasVoid: cs.getPropertyValue("--md-surface").trim() || "#faf8f4",
+    cBg: cs.getPropertyValue("--grid-bg").trim() || "#fffdf9",
+    cZebra: cs.getPropertyValue("--grid-zebra").trim() || "#faf7f1",
+    cHeaderBg: cs.getPropertyValue("--grid-header-bg").trim() || "#f4f0e8",
+    cHeaderHover: cs.getPropertyValue("--grid-header-hover").trim() || "#ebe5da",
+    cHeaderActive: cs.getPropertyValue("--grid-header-active-bg").trim() || "rgba(185,74,52,0.08)",
+    cLine: cs.getPropertyValue("--grid-line").trim() || "#eae3d7",
+    cLineV: cs.getPropertyValue("--grid-line-v").trim() || "rgba(156,148,135,0.15)",
+    cHeaderLine: cs.getPropertyValue("--grid-header-line").trim() || "#d8d0c2",
+    cHeaderRule: cs.getPropertyValue("--grid-header-rule").trim() || "#3a352e",
+    cText: cs.getPropertyValue("--grid-text").trim() || "#1c1a17",
+    cMuted: cs.getPropertyValue("--grid-muted").trim() || "#787166",
+    cNull: cs.getPropertyValue("--grid-null-text").trim() || "#aba396",
+    cSelFill: cs.getPropertyValue("--grid-selection-fill").trim() || "rgba(185,74,52,0.08)",
+    cSelBorder: cs.getPropertyValue("--grid-selection-border").trim() || "#b94a34",
+    cDelta: cs.getPropertyValue("--grid-delta-dot").trim() || "#b4651c",
+    cHoverRow: cs.getPropertyValue("--grid-row-hover").trim() || "rgba(28,26,23,0.028)",
+    cPrimary: cs.getPropertyValue("--grid-selection-border").trim() || "#b94a34",
+    cBadgeTextBg: cs.getPropertyValue("--grid-badge-text-bg").trim() || "rgba(101,95,85,0.08)",
+    cBadgeTextFg: cs.getPropertyValue("--grid-badge-text-fg").trim() || "#655f55",
+    cBadgeNumBg: cs.getPropertyValue("--grid-badge-num-bg").trim() || "rgba(47,102,87,0.09)",
+    cBadgeNumFg: cs.getPropertyValue("--grid-badge-num-fg").trim() || "#2b5e50",
+    cBadgeDateBg: cs.getPropertyValue("--grid-badge-date-bg").trim() || "rgba(116,75,118,0.09)",
+    cBadgeDateFg: cs.getPropertyValue("--grid-badge-date-fg").trim() || "#6b456d",
+    cBadgeBoolBg: cs.getPropertyValue("--grid-badge-bool-bg").trim() || "rgba(161,98,27,0.10)",
+    cBadgeBoolFg: cs.getPropertyValue("--grid-badge-bool-fg").trim() || "#8c5416",
   };
   cachedThemeKey = themeKey;
   cachedPalette = palette;
   return palette;
+}
+
+function getBadgeStyle(
+  t: ColumnType,
+  palette: GridPalette
+): { bg: string; fg: string } {
+  switch (t) {
+    case "BIGINT":
+    case "DOUBLE":
+      return { bg: palette.cBadgeNumBg, fg: palette.cBadgeNumFg };
+    case "DATE":
+    case "TIMESTAMP":
+      return { bg: palette.cBadgeDateBg, fg: palette.cBadgeDateFg };
+    case "BOOLEAN":
+      return { bg: palette.cBadgeBoolBg, fg: palette.cBadgeBoolFg };
+    default:
+      return { bg: palette.cBadgeTextBg, fg: palette.cBadgeTextFg };
+  }
 }
 
 /** 核心 Canvas 2D 高 DPI 分层绘制 */
@@ -171,6 +243,7 @@ export function renderCanvasGrid(params: GridRenderParams): void {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+  const palette = getGridPalette(resolvedTheme);
   const {
     cCanvasVoid,
     cBg,
@@ -179,7 +252,9 @@ export function renderCanvasGrid(params: GridRenderParams): void {
     cHeaderHover,
     cHeaderActive,
     cLine,
+    cLineV,
     cHeaderLine,
+    cHeaderRule,
     cText,
     cMuted,
     cNull,
@@ -188,7 +263,7 @@ export function renderCanvasGrid(params: GridRenderParams): void {
     cDelta,
     cHoverRow,
     cPrimary,
-  } = getGridPalette(resolvedTheme);
+  } = palette;
 
   ctx.fillStyle = cCanvasVoid;
   ctx.fillRect(0, 0, size.width, size.height);
@@ -294,7 +369,8 @@ export function renderCanvasGrid(params: GridRenderParams): void {
     ctx.stroke();
   }
 
-  ctx.strokeStyle = cLine;
+  // 数据区竖线改为极淡瑞士报表辅助线，凸显横向阅读节奏
+  ctx.strokeStyle = cLineV;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let c = firstVisCol; c <= lastVisCol && c < sheet.columns.length; c++) {
@@ -334,10 +410,10 @@ export function renderCanvasGrid(params: GridRenderParams): void {
         const hx = bx1 - FILL_HANDLE_SIZE / 2 - 1.5;
         const hy = by1 - FILL_HANDLE_SIZE / 2 - 1.5;
         ctx.fillStyle = cSelBorder;
-        ctx.fillRect(hx, hy, FILL_HANDLE_SIZE, FILL_HANDLE_SIZE);
+        fillRoundedRect(ctx, hx, hy, FILL_HANDLE_SIZE, FILL_HANDLE_SIZE, 1.5);
         ctx.strokeStyle = cBg;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(hx - 0.5, hy - 0.5, FILL_HANDLE_SIZE + 1, FILL_HANDLE_SIZE + 1);
+        ctx.lineWidth = 1.25;
+        strokeRoundedRect(ctx, hx - 0.5, hy - 0.5, FILL_HANDLE_SIZE + 1, FILL_HANDLE_SIZE + 1, 1.5);
       }
     }
 
@@ -371,6 +447,8 @@ export function renderCanvasGrid(params: GridRenderParams): void {
     if (rowSelected) {
       ctx.fillStyle = cHeaderActive;
       ctx.fillRect(0, y, rowHeaderWidth - 1, rowHeight - 1);
+      ctx.fillStyle = cPrimary;
+      ctx.fillRect(0, y, 2, rowHeight - 1);
     } else if (hoverRow === r) {
       ctx.fillStyle = cHeaderHover;
       ctx.fillRect(0, y, rowHeaderWidth - 1, rowHeight - 1);
@@ -431,16 +509,36 @@ export function renderCanvasGrid(params: GridRenderParams): void {
 
     const badge = typeBadge(colMeta.dataType);
     const showCaret = isHovered || hasFilter || Boolean(sortSpec);
-    const rightAddon = showCaret ? `${badge} ▾` : badge;
+    const badgeStyle = getBadgeStyle(colMeta.dataType, palette);
+
     ctx.font = FONT_BADGE;
-    const addonWidth = ctx.measureText(rightAddon).width + 12;
+    const badgeTextW = ctx.measureText(badge).width;
+    const pillPadX = 5;
+    const pillW = Math.ceil(badgeTextW + pillPadX * 2);
+    const pillH = 18;
+    const caretW = showCaret ? 13 : 0;
+    const rightMargin = 6;
+    const pillX = x + w - rightMargin - caretW - pillW;
+    const pillY = Math.round((HEADER_HEIGHT - pillH) / 2);
 
-    ctx.fillStyle = hasFilter || sortSpec ? cPrimary : cMuted;
-    ctx.textAlign = "right";
-    ctx.fillText(rightAddon, x + w - 7, HEADER_HEIGHT / 2);
+    if (w >= pillW + caretW + 28) {
+      ctx.fillStyle = hasFilter || sortSpec ? cHeaderActive : badgeStyle.bg;
+      fillRoundedRect(ctx, pillX, pillY, pillW, pillH, 3);
 
+      ctx.fillStyle = hasFilter || sortSpec ? cPrimary : badgeStyle.fg;
+      ctx.textAlign = "center";
+      ctx.fillText(badge, pillX + pillW / 2, HEADER_HEIGHT / 2 + 0.5);
+
+      if (showCaret) {
+        ctx.fillStyle = hasFilter || sortSpec ? cPrimary : cMuted;
+        ctx.textAlign = "right";
+        ctx.fillText("▾", x + w - rightMargin, HEADER_HEIGHT / 2 + 0.5);
+      }
+    }
+
+    const reservedRight = w >= pillW + caretW + 28 ? pillW + caretW + rightMargin + 6 : 8;
     const sortArrow = sortSpec ? (sortSpec.direction === "ASC" ? " ↑" : " ↓") : "";
-    const titleMaxW = Math.max(0, w - CELL_PAD_X - addonWidth - 4);
+    const titleMaxW = Math.max(0, w - CELL_PAD_X - reservedRight);
     ctx.fillStyle = colSelected ? cPrimary : cText;
     ctx.font = FONT_HEADER;
     ctx.textAlign = "left";
@@ -473,19 +571,19 @@ export function renderCanvasGrid(params: GridRenderParams): void {
   }
   ctx.restore();
 
-  // LAYER 4: 左上角冻结交汇块 (#) 与表头底边分界线
+  // LAYER 4: 左上角冻结交汇块 (#) 与瑞士印刷墨色表头底线
   ctx.fillStyle = cHeaderBg;
   ctx.fillRect(0, 0, rowHeaderWidth - 1, HEADER_HEIGHT - 1);
   ctx.fillStyle = cMuted;
-  ctx.font = FONT_HEADER;
+  ctx.font = FONT_ROWNUM;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("#", rowHeaderWidth / 2, HEADER_HEIGHT / 2);
 
-  ctx.strokeStyle = cHeaderLine;
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = cHeaderRule;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(0, HEADER_HEIGHT - 0.5);
-  ctx.lineTo(size.width, HEADER_HEIGHT - 0.5);
+  ctx.moveTo(0, HEADER_HEIGHT - 0.75);
+  ctx.lineTo(size.width, HEADER_HEIGHT - 0.75);
   ctx.stroke();
 }

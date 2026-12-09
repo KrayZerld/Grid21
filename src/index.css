@@ -8,96 +8,134 @@
 
 :root {
   color-scheme: light;
-  accent-color: #146c43;
-  /* Material Design 3 Light Tonal Palette (Modern Emerald-Teal Data Studio Seed) */
-  --md-primary: #146c43;
-  --md-on-primary: #ffffff;
-  --md-primary-container: #c4f1d7;
-  --md-on-primary-container: #002112;
-  --md-secondary: #4d6357;
-  --md-secondary-container: #d0e8d9;
-  --md-on-secondary-container: #0a2016;
-  --md-tertiary: #2e6378;
-  --md-tertiary-container: #c3e8f8;
-  --md-error: #ba1a1a;
-  --md-on-error: #ffffff;
-  --md-error-container: #ffdad6;
-  --md-on-error-container: #410002;
+  accent-color: #b94a34;
 
-  --md-surface: #fafcfa;
-  --md-surface-dim: #d8ddd9;
-  --md-surface-container-lowest: #f4f7f5;
-  --md-surface-container-low: #f1f5f2;
-  --md-surface-container: #ebf0ec;
-  --md-surface-container-high: #e4eae6;
-  --md-surface-container-highest: #dce4de;
-  --md-on-surface: #181d1a;
-  --md-on-surface-variant: #414944;
-  --md-outline: #717973;
-  --md-outline-variant: #c1c9c3;
+  /* Swiss Editorial Paper Light (象牙纸白 + 瑞士朱陶/印泥赤) */
+  --md-primary: #b94a34;
+  --md-on-primary: #fffcf8;
+  --md-primary-container: rgba(185, 74, 52, 0.09);
+  --md-on-primary-container: #8f3422;
+  --md-secondary: #57524a;
+  --md-secondary-container: #ede8df;
+  --md-on-secondary-container: #26231e;
+  --md-tertiary: #2f6657;
+  --md-tertiary-container: rgba(47, 102, 87, 0.09);
+  --md-error: #b42318;
+  --md-on-error: #fffcf8;
+  --md-error-container: #fdf0ed;
+  --md-on-error-container: #8a1c14;
 
-  /* Canvas Grid Tokens Light */
-  --grid-bg: #ffffff;
-  --grid-zebra: #f9fcfa;
-  --grid-header-bg: #eef3f0;
-  --grid-header-hover: #e1ebe5;
-  --grid-header-active-bg: #d2f3e0;
-  --grid-line: #e2e8e4;
-  --grid-header-line: #cfd9d3;
-  --grid-text: #181d1a;
-  --grid-muted: #646f68;
-  --grid-null-text: #9ca8a1;
-  --grid-selection-fill: rgba(20, 108, 67, 0.11);
-  --grid-selection-border: #198754;
-  --grid-delta-dot: #d97706;
-  --grid-row-hover: rgba(20, 108, 67, 0.045);
+  --md-surface: #faf8f4;
+  --md-surface-dim: #eae4da;
+  --md-surface-container-lowest: #fffdf9;
+  --md-surface-container-low: #f4f0e8;
+  --md-surface-container: #eee9df;
+  --md-surface-container-high: #e7e1d5;
+  --md-surface-container-highest: #ddd6c8;
+  --md-on-surface: #1c1a17;
+  --md-on-surface-variant: #655f55;
+  --md-outline: #9c9487;
+  --md-outline-variant: #dbd4c7;
+
+  /* Swiss Editorial Elevation & Focus (极轻阴影 + 清晰纸面结构线) */
+  --g21-focus-ring: rgba(185, 74, 52, 0.18);
+  --g21-highlight-top: rgba(255, 253, 249, 0.72);
+  --g21-shadow-modal: 0 20px 44px -16px rgba(28, 26, 23, 0.18), 0 0 0 1px rgba(28, 26, 23, 0.06);
+  --g21-shadow-popover: 0 12px 28px -10px rgba(28, 26, 23, 0.14), 0 0 0 1px rgba(28, 26, 23, 0.06);
+
+  /* Canvas Grid Tokens Light (瑞士印刷报表风：墨色表头底线 + 横线为主 + 极淡竖线) */
+  --grid-bg: #fffdf9;
+  --grid-zebra: #faf7f1;
+  --grid-header-bg: #f4f0e8;
+  --grid-header-hover: #ebe5da;
+  --grid-header-active-bg: rgba(185, 74, 52, 0.08);
+  --grid-line: #eae3d7;
+  --grid-line-v: rgba(156, 148, 135, 0.15);
+  --grid-header-line: #d8d0c2;
+  --grid-header-rule: #3a352e;
+  --grid-text: #1c1a17;
+  --grid-muted: #787166;
+  --grid-null-text: #aba396;
+  --grid-selection-fill: rgba(185, 74, 52, 0.08);
+  --grid-selection-border: #b94a34;
+  --grid-delta-dot: #b4651c;
+  --grid-row-hover: rgba(28, 26, 23, 0.028);
+
+  /* 表头内敛等宽印刷小标 */
+  --grid-badge-text-bg: rgba(101, 95, 85, 0.08);
+  --grid-badge-text-fg: #655f55;
+  --grid-badge-num-bg: rgba(47, 102, 87, 0.09);
+  --grid-badge-num-fg: #2b5e50;
+  --grid-badge-date-bg: rgba(116, 75, 118, 0.09);
+  --grid-badge-date-fg: #6b456d;
+  --grid-badge-bool-bg: rgba(161, 98, 27, 0.1);
+  --grid-badge-bool-fg: #8c5416;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  accent-color: #6fdca4;
-  /* Material Design 3 Dark Tonal Palette (Modern Emerald-Teal) */
-  --md-primary: #6fdca4;
-  --md-on-primary: #00381e;
-  --md-primary-container: #0f4f31;
-  --md-on-primary-container: #c4f1d7;
-  --md-secondary: #b4ccbd;
-  --md-secondary-container: #364b40;
-  --md-on-secondary-container: #d0e8d9;
-  --md-tertiary: #96cce4;
-  --md-tertiary-container: #154b60;
-  --md-error: #ffb4ab;
-  --md-on-error: #690005;
-  --md-error-container: #93000a;
-  --md-on-error-container: #ffdad6;
+  accent-color: #de6f57;
 
-  --md-surface: #111513;
-  --md-surface-dim: #111513;
-  --md-surface-container-lowest: #0d100e;
-  --md-surface-container-low: #171c19;
-  --md-surface-container: #1b211d;
-  --md-surface-container-high: #242b27;
-  --md-surface-container-highest: #2e3631;
-  --md-on-surface: #e1e6e2;
-  --md-on-surface-variant: #c0c9c2;
-  --md-outline: #8a938d;
-  --md-outline-variant: #404943;
+  /* Swiss Editorial Charcoal Dark (温润暖炭 + 柔和陶红) */
+  --md-primary: #d1624a;
+  --md-on-primary: #fffaf5;
+  --md-primary-container: rgba(222, 111, 87, 0.14);
+  --md-on-primary-container: #f09c88;
+  --md-secondary: #a29a8e;
+  --md-secondary-container: #24211d;
+  --md-on-secondary-container: #e0dad0;
+  --md-tertiary: #6ab09a;
+  --md-tertiary-container: rgba(106, 176, 154, 0.13);
+  --md-error: #e06358;
+  --md-on-error: #2b0a08;
+  --md-error-container: rgba(224, 99, 88, 0.14);
+  --md-on-error-container: #f5b3ac;
 
-  /* Canvas Grid Tokens Dark */
-  --grid-bg: #141816;
-  --grid-zebra: #171c19;
-  --grid-header-bg: #1b211e;
-  --grid-header-hover: #242c28;
-  --grid-header-active-bg: #15442d;
-  --grid-line: #252c28;
-  --grid-header-line: #323b36;
-  --grid-text: #e3e8e4;
-  --grid-muted: #93a098;
-  --grid-null-text: #56635b;
-  --grid-selection-fill: rgba(111, 220, 164, 0.14);
-  --grid-selection-border: #5cd196;
-  --grid-delta-dot: #f4b844;
-  --grid-row-hover: rgba(111, 220, 164, 0.055);
+  --md-surface: #161513;
+  --md-surface-dim: #11100e;
+  --md-surface-container-lowest: #191815;
+  --md-surface-container-low: #1d1b18;
+  --md-surface-container: #22201c;
+  --md-surface-container-high: #2a2722;
+  --md-surface-container-highest: #34302a;
+  --md-on-surface: #ece8e1;
+  --md-on-surface-variant: #a29a8e;
+  --md-outline: #686055;
+  --md-outline-variant: #322e28;
+
+  /* Swiss Editorial Elevation & Focus */
+  --g21-focus-ring: rgba(222, 111, 87, 0.24);
+  --g21-highlight-top: rgba(255, 250, 242, 0.05);
+  --g21-shadow-modal: 0 24px 54px -14px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(236, 232, 225, 0.07);
+  --g21-shadow-popover: 0 14px 32px -10px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(236, 232, 225, 0.08);
+
+  /* Canvas Grid Tokens Dark (暖炭印刷报表风) */
+  --grid-bg: #161513;
+  --grid-zebra: #1a1816;
+  --grid-header-bg: #1e1c19;
+  --grid-header-hover: #272420;
+  --grid-header-active-bg: rgba(222, 111, 87, 0.13);
+  --grid-line: #272420;
+  --grid-line-v: rgba(162, 154, 142, 0.08);
+  --grid-header-line: #34302a;
+  --grid-header-rule: #786f63;
+  --grid-text: #ece8e1;
+  --grid-muted: #8f877b;
+  --grid-null-text: #5e584e;
+  --grid-selection-fill: rgba(222, 111, 87, 0.13);
+  --grid-selection-border: #de6f57;
+  --grid-delta-dot: #e29a47;
+  --grid-row-hover: rgba(236, 232, 225, 0.028);
+
+  /* 表头内敛等宽印刷小标 */
+  --grid-badge-text-bg: rgba(162, 154, 142, 0.11);
+  --grid-badge-text-fg: #a29a8e;
+  --grid-badge-num-bg: rgba(106, 176, 154, 0.13);
+  --grid-badge-num-fg: #87c7b3;
+  --grid-badge-date-bg: rgba(188, 145, 190, 0.13);
+  --grid-badge-date-fg: #cfa8d1;
+  --grid-badge-bool-bg: rgba(226, 154, 71, 0.13);
+  --grid-badge-bool-fg: #e7b16f;
 }
 
 html,
@@ -109,8 +147,9 @@ body,
   padding: 0;
   background-color: var(--md-surface);
   color: var(--md-on-surface);
-  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
-  font-size: 14px;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  -webkit-font-smoothing: antialiased;
 }
 
 button,
@@ -120,32 +159,106 @@ textarea {
   font-family: inherit;
 }
 
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
 input[type="checkbox"],
 input[type="radio"] {
   accent-color: var(--md-primary);
   cursor: pointer;
 }
 
-/* 统一桌面级精致表单聚焦态 */
 input:not([type="checkbox"]):not([type="radio"]):focus,
 select:focus,
 textarea:focus {
   outline: none;
 }
 
+/* 瑞士排版克制控件：4-6px 小圆角 + 1px 暖灰结构线 */
 .g21-field {
   background-color: var(--md-surface-container-lowest);
-  border: 1px solid var(--grid-line);
+  border: 1px solid var(--md-outline-variant);
   color: var(--md-on-surface);
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 
 .g21-field:hover {
-  border-color: var(--md-outline-variant);
+  border-color: var(--md-outline);
 }
 
 .g21-field:focus {
   border-color: var(--md-primary);
+  box-shadow: 0 0 0 2px var(--g21-focus-ring);
+}
+
+.g21-btn-primary {
+  background-color: var(--md-primary);
+  color: var(--md-on-primary);
+  border: 1px solid color-mix(in srgb, var(--md-primary) 85%, #000000);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: filter 130ms ease, transform 100ms ease, opacity 130ms ease;
+}
+
+.g21-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.g21-btn-primary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.g21-btn-secondary {
+  background-color: var(--md-surface-container-lowest);
+  color: var(--md-on-surface);
+  border: 1px solid var(--md-outline-variant);
+  transition: background-color 130ms ease, border-color 130ms ease, transform 100ms ease;
+}
+
+.g21-btn-secondary:hover:not(:disabled) {
+  background-color: var(--md-surface-container-high);
+  border-color: var(--md-outline);
+}
+
+.g21-btn-secondary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.g21-modal {
+  background-color: var(--md-surface-container-low);
+  border: 1px solid var(--md-outline-variant);
+  box-shadow: var(--g21-shadow-modal);
+}
+
+.g21-popover {
+  background-color: var(--md-surface-container-low);
+  border: 1px solid var(--md-outline-variant);
+  box-shadow: var(--g21-shadow-popover);
+}
+
+.g21-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  min-width: 19px;
+  height: 19px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--md-on-surface-variant);
+  background-color: var(--md-surface-container-lowest);
+  border: 1px solid var(--md-outline-variant);
+}
+
+.g21-section-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--md-on-surface-variant);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -158,8 +271,8 @@ textarea:focus {
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -167,10 +280,25 @@ textarea:focus {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--md-outline-variant);
-  border-radius: 9999px;
+  background: color-mix(in srgb, var(--md-outline) 42%, transparent);
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--md-outline);
+  background: color-mix(in srgb, var(--md-outline) 72%, transparent);
+}
+
+/* Monaco SQL 浮层（补全联想 / 悬停提示）：确保穿透抽屉与网格层并保持纸面阴影 */
+.monaco-editor .overflowingContentWidgets {
+  z-index: 60 !important;
+}
+
+.monaco-editor .suggest-widget,
+.monaco-editor .monaco-hover {
+  box-shadow: var(--g21-shadow-popover) !important;
+  border-radius: 5px;
+}
+
+.monaco-editor .suggest-widget .monaco-highlighted-label .highlight {
+  font-weight: 600;
 }

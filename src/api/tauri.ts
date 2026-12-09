@@ -161,8 +161,6 @@ export const api = {
       nullifyInvalid,
     }),
 
-  appendRows: (sheetId: string, count: number) =>
-    invoke<SheetMeta>("append_rows", { sheetId, count }),
   deleteRows: (sheetId: string, startRow: number, endRow: number) =>
     invoke<SheetMeta>("delete_rows", { sheetId, startRow, endRow }),
   pasteTsv: (sheetId: string, startRow: number, startCol: number, tsv: string) =>

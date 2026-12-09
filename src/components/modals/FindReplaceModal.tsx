@@ -117,24 +117,18 @@ export const FindReplaceModal: React.FC = () => {
   };
 
   return (
-    <div
-      className="fixed right-5 top-14 z-50 w-[400px] rounded-2xl border shadow-2xl p-4 space-y-3 text-[13px]"
-      style={{
-        backgroundColor: "var(--md-surface-container-low)",
-        borderColor: "var(--grid-line)",
-      }}
-    >
+    <div className="g21-popover fixed right-5 top-12 z-50 w-[396px] rounded-[6px] p-4 space-y-3 text-[12.5px]">
       <div className="flex items-center justify-between">
-        <span className="font-semibold text-[14px]">查找与替换</span>
+        <span className="font-semibold text-[13.5px]">查找与替换</span>
         <button
           onClick={() => setActiveModal(null)}
-          className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer"
+          className="w-7 h-7 rounded-[4px] flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <input
           autoFocus
           value={query}
@@ -143,20 +137,20 @@ export const FindReplaceModal: React.FC = () => {
             if (e.key === "Enter") void handleFind();
           }}
           placeholder="查找内容"
-          className="g21-field w-full h-9 rounded-lg px-3 text-[13px]"
+          className="g21-field w-full h-8 rounded-[4px] px-2.5 text-[12.5px]"
         />
         <input
           value={replaceText}
           onChange={(e) => setReplaceText(e.target.value)}
           placeholder="替换为（仅作用于文本列）"
-          className="g21-field w-full h-9 rounded-lg px-3 text-[13px]"
+          className="g21-field w-full h-8 rounded-[4px] px-2.5 text-[12.5px]"
         />
 
         <div className="flex items-center gap-2.5 min-w-0">
           <select
             value={colId}
             onChange={(e) => setColId(e.target.value)}
-            className="g21-field flex-1 min-w-0 h-9 rounded-lg px-2.5 text-[13px]"
+            className="g21-field flex-1 min-w-0 h-8 rounded-[4px] px-2 text-[12.5px]"
           >
             <option value="">全部列</option>
             {sheet.columns.map((c) => (
@@ -181,11 +175,7 @@ export const FindReplaceModal: React.FC = () => {
           <button
             onClick={handleFind}
             disabled={busy || !query}
-            className="px-4 h-8 rounded-full text-[13px] font-medium cursor-pointer disabled:opacity-40 hover:brightness-105 transition-all"
-            style={{
-              backgroundColor: "var(--md-primary)",
-              color: "var(--md-on-primary)",
-            }}
+            className="g21-btn-primary px-3.5 h-8 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40"
           >
             查找
           </button>
@@ -193,18 +183,16 @@ export const FindReplaceModal: React.FC = () => {
             <>
               <button
                 onClick={() => jumpTo(cursor - 1)}
-                className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer hover:bg-[var(--md-surface-container-highest)]"
-                style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                className="g21-btn-secondary w-7 h-7 rounded-[4px] flex items-center justify-center cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="font-mono text-xs px-1">
+              <span className="font-mono tabular-nums text-xs px-1">
                 {cursor + 1}/{matches.length}
               </span>
               <button
                 onClick={() => jumpTo(cursor + 1)}
-                className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer hover:bg-[var(--md-surface-container-highest)]"
-                style={{ backgroundColor: "var(--md-surface-container-high)" }}
+                className="g21-btn-secondary w-7 h-7 rounded-[4px] flex items-center justify-center cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -215,11 +203,7 @@ export const FindReplaceModal: React.FC = () => {
         <button
           onClick={handleReplaceAll}
           disabled={!query}
-          className="px-4 h-8 rounded-full text-[13px] font-medium cursor-pointer disabled:opacity-40 hover:brightness-105 transition-all"
-          style={{
-            backgroundColor: "var(--md-secondary-container)",
-            color: "var(--md-on-secondary-container)",
-          }}
+          className="g21-btn-secondary px-3.5 h-8 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40"
         >
           全部替换
         </button>

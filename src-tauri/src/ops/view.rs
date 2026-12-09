@@ -226,7 +226,12 @@ fn build_filter_clause(filter: &FilterSpec, col: &ColumnMeta) -> GridResult<Stri
         FilterKind::NotEquals => {
             let v = filter.value.as_deref().unwrap_or("");
             if col.data_type == ColumnType::Varchar {
-                format!("({} IS NULL OR {} <> {})", col_ident, col_ident, quote_str(v))
+                format!(
+                    "({} IS NULL OR {} <> {})",
+                    col_ident,
+                    col_ident,
+                    quote_str(v)
+                )
             } else {
                 format!(
                     "({} IS NULL OR {} <> {})",
@@ -350,7 +355,10 @@ pub fn apply_sort_filter(
         format!("WHERE {}", where_parts.join(" AND "))
     };
 
-    let stage_view = format!("__g21_vstage_{}", &Uuid::new_v4().simple().to_string()[..10]);
+    let stage_view = format!(
+        "__g21_vstage_{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    );
     let mut stage_guard = TempTableGuard::new(&work_conn, stage_view);
 
     // 2. 无主锁状态下计算排序筛选视图至暂存表（ORDER BY 置于窗口函数内部防乱序）
@@ -367,7 +375,10 @@ pub fn apply_sort_filter(
     work_conn.execute_batch(&sql)?;
 
     let visible_rows: u64 = work_conn.query_row(
-        &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(stage_guard.name())),
+        &format!(
+            "SELECT COUNT(*)::UBIGINT FROM {}",
+            quote_ident(stage_guard.name())
+        ),
         [],
         |r| r.get(0),
     )?;
@@ -478,7 +489,10 @@ pub fn materialize_view(ws: &WorkspaceManager, sheet_id: &str) -> GridResult<She
     work_conn.execute_batch(&sql)?;
 
     let total_rows: u64 = work_conn.query_row(
-        &format!("SELECT COUNT(*)::UBIGINT FROM {}", quote_ident(phys_guard.name())),
+        &format!(
+            "SELECT COUNT(*)::UBIGINT FROM {}",
+            quote_ident(phys_guard.name())
+        ),
         [],
         |r| r.get(0),
     )?;
@@ -724,7 +738,10 @@ pub fn get_selection_stats(
                 if !meta.has_active_view && (rid < r0 || rid > r1) {
                     continue;
                 }
-                if cols.keys().any(|k| selected_col_map.contains_key(k.as_str())) {
+                if cols
+                    .keys()
+                    .any(|k| selected_col_map.contains_key(k.as_str()))
+                {
                     cand_rids.push(rid);
                 }
             }
@@ -752,9 +769,10 @@ pub fn get_selection_stats(
                         while let Some(row) = rs.next()? {
                             set.insert(row.get::<_, u64>(0)?);
                         }
-                        let _ = inner
-                            .conn
-                            .execute_batch(&format!("DROP TABLE IF EXISTS {};", quote_ident(tmp_name)));
+                        let _ = inner.conn.execute_batch(&format!(
+                            "DROP TABLE IF EXISTS {};",
+                            quote_ident(tmp_name)
+                        ));
                     } else {
                         let id_list = cand_rids
                             .iter()
@@ -833,14 +851,16 @@ pub fn get_selection_stats(
                                     _ => {}
                                 }
                                 if numeric_eligible {
-                                    if let Some(old_n) =
-                                        old_val.as_deref().and_then(|s| s.trim().parse::<f64>().ok())
+                                    if let Some(old_n) = old_val
+                                        .as_deref()
+                                        .and_then(|s| s.trim().parse::<f64>().ok())
                                     {
                                         numeric_count = numeric_count.saturating_sub(1);
                                         total_sum -= old_n;
                                     }
-                                    if let Some(new_n) =
-                                        new_val.as_deref().and_then(|s| s.trim().parse::<f64>().ok())
+                                    if let Some(new_n) = new_val
+                                        .as_deref()
+                                        .and_then(|s| s.trim().parse::<f64>().ok())
                                     {
                                         numeric_count = numeric_count.saturating_add(1);
                                         total_sum += new_n;

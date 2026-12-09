@@ -47,11 +47,36 @@ fn benchmark_5m_rows_viewport_autofill_and_dedup() {
             sheet_id: sheet_id.clone(),
             alias: "bench_5m".into(),
             columns: vec![
-                ColumnMeta { col_id: "c0".into(), name: "订单号".into(), data_type: ColumnType::Varchar, width: 140.0 },
-                ColumnMeta { col_id: "c1".into(), name: "数量".into(), data_type: ColumnType::BigInt, width: 100.0 },
-                ColumnMeta { col_id: "c2".into(), name: "单价".into(), data_type: ColumnType::Double, width: 100.0 },
-                ColumnMeta { col_id: "c3".into(), name: "序号".into(), data_type: ColumnType::BigInt, width: 100.0 },
-                ColumnMeta { col_id: "c4".into(), name: "大区".into(), data_type: ColumnType::Varchar, width: 120.0 },
+                ColumnMeta {
+                    col_id: "c0".into(),
+                    name: "订单号".into(),
+                    data_type: ColumnType::Varchar,
+                    width: 140.0,
+                },
+                ColumnMeta {
+                    col_id: "c1".into(),
+                    name: "数量".into(),
+                    data_type: ColumnType::BigInt,
+                    width: 100.0,
+                },
+                ColumnMeta {
+                    col_id: "c2".into(),
+                    name: "单价".into(),
+                    data_type: ColumnType::Double,
+                    width: 100.0,
+                },
+                ColumnMeta {
+                    col_id: "c3".into(),
+                    name: "序号".into(),
+                    data_type: ColumnType::BigInt,
+                    width: 100.0,
+                },
+                ColumnMeta {
+                    col_id: "c4".into(),
+                    name: "大区".into(),
+                    data_type: ColumnType::Varchar,
+                    width: 120.0,
+                },
             ],
             total_rows: N,
             visible_rows: N,
@@ -68,7 +93,10 @@ fn benchmark_5m_rows_viewport_autofill_and_dedup() {
         inner.sheets.push(meta);
         inner.deltas.entry(sheet_id.clone()).or_default();
     }
-    println!("[BENCH] 生成 5,000,000 行测试表耗时: {:.1} ms", t_gen.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "[BENCH] 生成 5,000,000 行测试表耗时: {:.1} ms",
+        t_gen.elapsed().as_secs_f64() * 1000.0
+    );
 
     // 1. 视口渲染压测：头 / 中 / 尾 (第 4,999,940 行)
     for &start in &[0u64, 2_500_000, 4_999_940] {

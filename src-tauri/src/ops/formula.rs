@@ -47,12 +47,16 @@ fn tokenize_formula(input: &str) -> GridResult<Vec<Token>> {
 
         // 明确拒绝注释和分号
         if ch == ';' {
-            return Err(GridError::InvalidArgument("列级表达式不允许包含分号".into()));
+            return Err(GridError::InvalidArgument(
+                "列级表达式不允许包含分号".into(),
+            ));
         }
         if (ch == '-' && i + 1 < len && chars[i + 1] == '-')
             || (ch == '/' && i + 1 < len && chars[i + 1] == '*')
         {
-            return Err(GridError::InvalidArgument("列级表达式不允许包含 SQL 注释".into()));
+            return Err(GridError::InvalidArgument(
+                "列级表达式不允许包含 SQL 注释".into(),
+            ));
         }
 
         // [列名] 引用
@@ -98,7 +102,9 @@ fn tokenize_formula(input: &str) -> GridResult<Vec<Token>> {
                 i += 1;
             }
             if !closed {
-                return Err(GridError::InvalidArgument("字符串字面量缺少闭合单引号".into()));
+                return Err(GridError::InvalidArgument(
+                    "字符串字面量缺少闭合单引号".into(),
+                ));
             }
             tokens.push(Token::Str(s));
             continue;
@@ -137,9 +143,9 @@ fn tokenize_formula(input: &str) -> GridResult<Vec<Token>> {
                 }
             }
             let num_str: String = chars[start..i].iter().collect();
-            let parsed = num_str.parse::<f64>().map_err(|_| {
-                GridError::InvalidArgument(format!("无效数字字面量: {}", num_str))
-            })?;
+            let parsed = num_str
+                .parse::<f64>()
+                .map_err(|_| GridError::InvalidArgument(format!("无效数字字面量: {}", num_str)))?;
             if !parsed.is_finite() {
                 return Err(GridError::InvalidArgument("不支持无穷大数字字面量".into()));
             }
@@ -522,7 +528,9 @@ impl<'a> Parser<'a> {
             branch_count += 1;
         }
         if branch_count == 0 {
-            return Err(GridError::InvalidArgument("CASE 至少需要一个 WHEN 分支".into()));
+            return Err(GridError::InvalidArgument(
+                "CASE 至少需要一个 WHEN 分支".into(),
+            ));
         }
         if self.consume_keyword("ELSE") {
             let else_val = self.parse_expr()?;

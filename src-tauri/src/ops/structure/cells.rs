@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
+use uuid::Uuid;
+
 use crate::core::delta::{read_current_cell, CellChange, UndoEntry};
 use crate::core::error::{GridError, GridResult};
 use crate::core::types::{quote_ident, ColumnMeta, SheetMeta};
-use crate::core::workspace::{WorkspaceInner, WorkspaceManager};
+use crate::core::workspace::{TempTableGuard, WorkspaceInner, WorkspaceManager};
 use crate::ops::formula::translate_column_formula;
 
 use super::{CellEditInput, CellEditResult, ClearRangeResult};
@@ -139,21 +141,21 @@ pub fn edit_cells(
                     .conn
                     .query_row(&eval_sql, [], |r| r.get(0))
                     .map_err(|e| {
-                        let msg = e.to_string();
-                        let lower = msg.to_ascii_lowercase();
-                        if lower.contains("conversion")
-                            || lower.contains("cast")
-                            || lower.contains("binder")
-                            || lower.contains("out of range")
-                        {
-                            GridError::TypeValidation(format!(
-                                "列级表达式求值失败（请检查列类型是否已显式转换）: {}",
-                                msg
-                            ))
-                        } else {
-                            GridError::DuckDb(e)
-                        }
-                    })?;
+                    let msg = e.to_string();
+                    let lower = msg.to_ascii_lowercase();
+                    if lower.contains("conversion")
+                        || lower.contains("cast")
+                        || lower.contains("binder")
+                        || lower.contains("out of range")
+                    {
+                        GridError::TypeValidation(format!(
+                            "列级表达式求值失败（请检查列类型是否已显式转换）: {}",
+                            msg
+                        ))
+                    } else {
+                        GridError::DuckDb(e)
+                    }
+                })?;
                 let validated = col.data_type.validate_input(&evaluated)?;
                 formula_hint = Some(trimmed.to_string());
                 validated
@@ -474,32 +476,108 @@ pub fn clear_column_range(
         });
     }
 
-    // 大选区：先刷盘未落盘小编辑，再事务内执行 DuckDB 向量化列清空（精准仅清当前可见行）
+    // 大选区：短锁刷盘并克隆独立连接，无主锁构建新暂存表，再短锁校验乐观修订号事务原子切换
     WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
+    let src_rev = inner.sheet_revision(sheet_id);
+    let work_conn = inner.conn.try_clone()?;
+    drop(inner);
 
-    let update_sql = if meta.has_active_view {
+    let target_col_type = meta
+        .columns
+        .iter()
+        .find(|c| c.col_id == col_id)
+        .map(|c| c.data_type.to_duckdb_sql())
+        .ok_or_else(|| GridError::ColumnNotFound(col_id.to_string()))?;
+
+    let stage_tbl = format!(
+        "__g21_clrstage_{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    );
+    let mut stage_guard = TempTableGuard::new(&work_conn, stage_tbl);
+
+    let build_sql = if meta.has_active_view {
         let view = WorkspaceManager::view_table_name(sheet_id);
+        let mut select_cols = Vec::with_capacity(meta.columns.len() + 1);
+        select_cols.push("p.__rid".to_string());
+        for c in &meta.columns {
+            let cid = quote_ident(&c.col_id);
+            if c.col_id == col_id {
+                select_cols.push(format!(
+                    "CASE WHEN __g21_clr_v.orig_rid IS NOT NULL THEN NULL::{ty} ELSE p.{cid} END AS {cid}",
+                    ty = target_col_type,
+                    cid = cid
+                ));
+            } else {
+                select_cols.push(format!("p.{}", cid));
+            }
+        }
         format!(
-            "UPDATE {phys} SET {col} = NULL WHERE __rid IN (SELECT orig_rid FROM {view} WHERE __vrid BETWEEN {r0} AND {r1});",
+            "CREATE TABLE {stage} AS
+             SELECT {cols}
+             FROM {phys} p
+             LEFT JOIN (SELECT DISTINCT orig_rid FROM {view} WHERE __vrid BETWEEN {r0} AND {r1}) __g21_clr_v
+               ON p.__rid = __g21_clr_v.orig_rid;",
+            stage = quote_ident(stage_guard.name()),
+            cols = select_cols.join(", "),
             phys = quote_ident(&phys),
-            col = col_ident,
             view = quote_ident(&view),
             r0 = r0,
             r1 = r1
         )
     } else {
+        let mut select_cols = Vec::with_capacity(meta.columns.len() + 1);
+        select_cols.push("__rid".to_string());
+        for c in &meta.columns {
+            let cid = quote_ident(&c.col_id);
+            if c.col_id == col_id {
+                select_cols.push(format!(
+                    "CASE WHEN __rid BETWEEN {r0} AND {r1} THEN NULL::{ty} ELSE {cid} END AS {cid}",
+                    r0 = r0,
+                    r1 = r1,
+                    ty = target_col_type,
+                    cid = cid
+                ));
+            } else {
+                select_cols.push(cid);
+            }
+        }
         format!(
-            "UPDATE {phys} SET {col} = NULL WHERE __rid BETWEEN {r0} AND {r1};",
-            phys = quote_ident(&phys),
-            col = col_ident,
-            r0 = r0,
-            r1 = r1
+            "CREATE TABLE {stage} AS SELECT {cols} FROM {phys};",
+            stage = quote_ident(stage_guard.name()),
+            cols = select_cols.join(", "),
+            phys = quote_ident(&phys)
         )
     };
+    work_conn.execute_batch(&build_sql)?;
+
+    let mut inner = ws
+        .inner
+        .lock()
+        .map_err(|e| GridError::Internal(e.to_string()))?;
+    inner.verify_revision(sheet_id, src_rev)?;
+    let idx = inner
+        .sheets
+        .iter()
+        .position(|s| s.sheet_id == sheet_id)
+        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+    let current_alias = inner.sheets[idx].alias.clone();
+
+    let mut candidate = inner.sheets[idx].clone();
+    candidate.is_dirty = true;
+    candidate.can_undo = false;
+    candidate.can_redo = false;
 
     let tx_res: GridResult<()> = (|| {
         inner.conn.execute_batch("BEGIN TRANSACTION;")?;
-        inner.conn.execute_batch(&update_sql)?;
+        inner.conn.execute_batch(&format!(
+            "DROP VIEW IF EXISTS {alias};
+             DROP TABLE {phys};
+             ALTER TABLE {stage} RENAME TO {phys};",
+            alias = quote_ident(&current_alias),
+            phys = quote_ident(&phys),
+            stage = quote_ident(stage_guard.name())
+        ))?;
+        WorkspaceManager::sync_sheet_view(&inner.conn, &candidate)?;
         inner.conn.execute_batch("COMMIT;")?;
         Ok(())
     })();
@@ -508,24 +586,17 @@ pub fn clear_column_range(
         return Err(err);
     }
 
+    stage_guard.disarm();
+    inner.sheets[idx] = candidate.clone();
     if let Some(d) = inner.deltas.get_mut(sheet_id) {
+        d.pending.clear();
         d.clear_history();
-    }
-    if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == sheet_id) {
-        m.is_dirty = true;
     }
     inner.bump_revision(sheet_id);
     WorkspaceManager::sync_undo_flags(&mut inner, sheet_id);
 
-    let updated = inner
-        .sheets
-        .iter()
-        .find(|s| s.sheet_id == sheet_id)
-        .cloned()
-        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
-
     Ok(ClearRangeResult {
-        sheet: updated,
+        sheet: candidate,
         cleared_rows: row_span,
         used_vectorized_sql: true,
     })

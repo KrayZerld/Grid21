@@ -71,29 +71,23 @@ export const AboutModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setActiveModal(null);
       }}
     >
-      <div
-        className="w-full max-w-sm rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
-        style={{
-          backgroundColor: "var(--md-surface-container-low)",
-          borderColor: "var(--grid-line)",
-        }}
-      >
-        {/* 顶栏：对齐多表关联弹框风格 */}
+      <div className="g21-modal w-full max-w-sm rounded-[6px] overflow-hidden flex flex-col">
+        {/* 顶栏 */}
         <div
-          className="px-5 py-3.5 border-b flex items-center justify-between gap-3"
-          style={{ borderColor: "var(--grid-line)" }}
+          className="px-5 py-3 border-b flex items-center justify-between gap-3"
+          style={{ borderColor: "var(--md-outline-variant)" }}
         >
-          <h2 className="text-[15px] font-semibold">关于</h2>
+          <h2 className="text-[14px] font-semibold">关于 Grid21</h2>
           <button
             type="button"
             onClick={() => setActiveModal(null)}
             aria-label="关闭关于弹框"
-            className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-[4px] flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -128,9 +122,10 @@ export const AboutModal: React.FC = () => {
                 Grid21
               </span>
               <span
-                className="px-2 py-0.5 rounded-full text-[11px] font-mono font-medium"
+                className="px-2 py-0.5 rounded-[4px] border text-[11px] font-mono font-medium"
                 style={{
                   backgroundColor: "var(--md-primary-container)",
+                  borderColor: "color-mix(in srgb, var(--md-primary) 30%, transparent)",
                   color: "var(--md-on-primary-container)",
                 }}
               >
@@ -161,10 +156,10 @@ export const AboutModal: React.FC = () => {
                 onClick={() =>
                   void copyText("homepage", HOMEPAGE_URL, "已复制主页地址")
                 }
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors cursor-pointer hover:bg-[var(--md-surface-container-highest)] active:scale-[0.96]"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-[5px] border transition-colors cursor-pointer hover:bg-[var(--md-surface-container-highest)] active:scale-[0.96]"
                 style={{
-                  backgroundColor: "var(--md-surface-container-high)",
-                  borderColor: "var(--grid-line)",
+                  backgroundColor: "var(--md-surface-container-lowest)",
+                  borderColor: "var(--md-outline-variant)",
                   color: "var(--md-on-surface)",
                 }}
               >
@@ -193,10 +188,10 @@ export const AboutModal: React.FC = () => {
                 onClick={() =>
                   void copyText("email", CONTACT_EMAIL, "已复制邮箱地址")
                 }
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors cursor-pointer hover:bg-[var(--md-surface-container-highest)] active:scale-[0.96]"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-[5px] border transition-colors cursor-pointer hover:bg-[var(--md-surface-container-highest)] active:scale-[0.96]"
                 style={{
-                  backgroundColor: "var(--md-surface-container-high)",
-                  borderColor: "var(--grid-line)",
+                  backgroundColor: "var(--md-surface-container-lowest)",
+                  borderColor: "var(--md-outline-variant)",
                   color: "var(--md-on-surface)",
                 }}
               >

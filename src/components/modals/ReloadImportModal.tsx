@@ -71,22 +71,16 @@ export const ReloadImportModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div
-        className="w-full max-w-3xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
-        style={{
-          backgroundColor: "var(--md-surface-container-low)",
-          borderColor: "var(--grid-line)",
-        }}
-      >
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+      <div className="g21-modal w-full max-w-3xl rounded-[6px] overflow-hidden flex flex-col max-h-[88vh]">
         <div
-          className="px-5 py-3.5 border-b flex items-center justify-between gap-3"
-          style={{ borderColor: "var(--grid-line)" }}
+          className="px-5 py-3 border-b flex items-center justify-between gap-3"
+          style={{ borderColor: "var(--md-outline-variant)" }}
         >
-          <h2 className="text-[15px] font-semibold truncate">重新加载 {sheet.alias}</h2>
+          <h2 className="text-[14.5px] font-semibold truncate">重新加载 · {sheet.alias}</h2>
           <button
             onClick={() => setActiveModal(null)}
-            className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer shrink-0"
+            className="w-7 h-7 rounded-[4px] flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -102,7 +96,7 @@ export const ReloadImportModal: React.FC = () => {
                     <select
                       value={spec.encoding}
                       onChange={(e) => setSpec({ ...spec, encoding: e.target.value })}
-                      className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                      className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
                     >
                       {encodingOptions.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -117,7 +111,7 @@ export const ReloadImportModal: React.FC = () => {
                     <select
                       value={spec.delimiter}
                       onChange={(e) => setSpec({ ...spec, delimiter: e.target.value })}
-                      className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                      className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
                     >
                       <option value=",">逗号 (,)</option>
                       <option value={"\t"}>制表符 (\t)</option>
@@ -141,7 +135,7 @@ export const ReloadImportModal: React.FC = () => {
                       Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
                     setSpec({ ...spec, skipRows: nextSkip });
                   }}
-                  className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                  className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
                 />
               </label>
 
@@ -171,10 +165,10 @@ export const ReloadImportModal: React.FC = () => {
           <div className="space-y-1.5">
             <div className="font-medium opacity-85">解析预览</div>
             <div
-              className="max-h-64 overflow-auto rounded-xl border"
+              className="max-h-64 overflow-auto rounded-[5px] border"
               style={{
                 backgroundColor: "var(--md-surface-container-lowest)",
-                borderColor: "var(--grid-line)",
+                borderColor: "var(--md-outline-variant)",
               }}
             >
               <table className="w-full text-left border-collapse font-mono text-xs select-text">
@@ -219,23 +213,18 @@ export const ReloadImportModal: React.FC = () => {
 
         <div
           className="px-5 py-3 border-t flex justify-end gap-2"
-          style={{ borderColor: "var(--grid-line)" }}
+          style={{ borderColor: "var(--md-outline-variant)" }}
         >
           <button
             onClick={() => setActiveModal(null)}
-            className="px-4 h-9 rounded-full text-[13px] font-medium cursor-pointer hover:bg-[var(--md-surface-container-highest)] transition-colors"
-            style={{ backgroundColor: "var(--md-surface-container-high)" }}
+            className="g21-btn-secondary px-3.5 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer"
           >
             取消
           </button>
           <button
             onClick={handleReload}
             disabled={loading}
-            className="px-5 h-9 rounded-full text-[13px] font-semibold cursor-pointer disabled:opacity-50 hover:brightness-105 transition-all"
-            style={{
-              backgroundColor: "var(--md-primary)",
-              color: "var(--md-on-primary)",
-            }}
+            className="g21-btn-primary px-4 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer disabled:opacity-50"
           >
             {loading ? "加载中..." : "确认"}
           </button>

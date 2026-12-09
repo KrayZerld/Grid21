@@ -87,22 +87,16 @@ export const DedupModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div
-        className="w-full max-w-xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
-        style={{
-          backgroundColor: "var(--md-surface-container-low)",
-          borderColor: "var(--grid-line)",
-        }}
-      >
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+      <div className="g21-modal w-full max-w-xl rounded-[6px] overflow-hidden flex flex-col max-h-[85vh]">
         <div
-          className="px-5 py-3.5 border-b flex items-center justify-between gap-3"
-          style={{ borderColor: "var(--grid-line)" }}
+          className="px-5 py-3 border-b flex items-center justify-between gap-3"
+          style={{ borderColor: "var(--md-outline-variant)" }}
         >
-          <h2 className="text-[15px] font-semibold truncate">去重 {sheet.alias}</h2>
+          <h2 className="text-[14.5px] font-semibold truncate">去重 · {sheet.alias}</h2>
           <button
             onClick={() => setActiveModal(null)}
-            className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer shrink-0"
+            className="w-7 h-7 rounded-[4px] flex items-center justify-center hover:bg-[var(--md-surface-container-highest)] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -125,7 +119,7 @@ export const DedupModal: React.FC = () => {
                       value={colSearch}
                       onChange={(e) => setColSearch(e.target.value)}
                       placeholder="筛选列..."
-                      className="g21-field h-7 w-36 rounded-lg pl-7 pr-2 text-xs"
+                      className="g21-field h-7 w-36 rounded-[4px] pl-7 pr-2 text-xs"
                     />
                   </div>
                 )}
@@ -150,10 +144,10 @@ export const DedupModal: React.FC = () => {
               </div>
             </div>
             <div
-              className="max-h-48 overflow-y-auto rounded-xl border p-2.5 grid grid-cols-2 gap-1.5"
+              className="max-h-48 overflow-y-auto rounded-[5px] border p-2 grid grid-cols-2 gap-1"
               style={{
                 backgroundColor: "var(--md-surface-container-lowest)",
-                borderColor: "var(--grid-line)",
+                borderColor: "var(--md-outline-variant)",
               }}
             >
               {filteredCols.map((c) => {
@@ -161,8 +155,8 @@ export const DedupModal: React.FC = () => {
                 return (
                   <label
                     key={c.colId}
-                    className={`flex items-center gap-2 px-2 py-1 rounded-lg cursor-pointer truncate transition-colors hover:bg-[var(--md-surface-container-high)] ${
-                      checked ? "bg-[var(--md-primary-container)]/35" : ""
+                    className={`flex items-center gap-2 px-2 py-1 rounded-[4px] cursor-pointer truncate transition-colors hover:bg-[var(--md-surface-container-high)] ${
+                      checked ? "bg-[var(--md-primary-container)]" : ""
                     }`}
                   >
                     <input
@@ -183,7 +177,7 @@ export const DedupModal: React.FC = () => {
               <select
                 value={keepStrategy}
                 onChange={(e) => setKeepStrategy(e.target.value as "first" | "last")}
-                className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
               >
                 <option value="first">保留首行</option>
                 <option value="last">保留末行</option>
@@ -197,7 +191,7 @@ export const DedupModal: React.FC = () => {
                 onChange={(e) =>
                   setOutputMode(e.target.value as "new_sheet" | "replace_current")
                 }
-                className="g21-field w-full h-9 rounded-lg px-2.5 text-[13px]"
+                className="g21-field w-full h-8.5 rounded-[4px] px-2.5 text-[13px]"
               >
                 <option value="new_sheet">生成新建表</option>
                 <option value="replace_current">覆盖当前表</option>
@@ -216,10 +210,10 @@ export const DedupModal: React.FC = () => {
 
           {preview && (
             <div
-              className="p-3 rounded-xl border grid grid-cols-3 gap-2 text-center"
+              className="p-3 rounded-[5px] border grid grid-cols-3 gap-2 text-center"
               style={{
                 backgroundColor: "var(--md-surface-container)",
-                borderColor: "var(--grid-line)",
+                borderColor: "var(--md-outline-variant)",
               }}
             >
               <div>
@@ -252,35 +246,26 @@ export const DedupModal: React.FC = () => {
 
         <div
           className="px-5 py-3 border-t flex items-center justify-between gap-2"
-          style={{ borderColor: "var(--grid-line)" }}
+          style={{ borderColor: "var(--md-outline-variant)" }}
         >
           <button
             onClick={handlePreview}
             disabled={busy || selectedCols.length === 0}
-            className="px-4 h-9 rounded-full text-[13px] font-medium cursor-pointer disabled:opacity-40 hover:brightness-105 transition-all"
-            style={{
-              backgroundColor: "var(--md-secondary-container)",
-              color: "var(--md-on-secondary-container)",
-            }}
+            className="g21-btn-secondary px-3.5 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
           >
             重复计数
           </button>
           <div className="flex gap-2">
             <button
               onClick={() => setActiveModal(null)}
-              className="px-4 h-9 rounded-full text-[13px] font-medium cursor-pointer hover:bg-[var(--md-surface-container-highest)] transition-colors"
-              style={{ backgroundColor: "var(--md-surface-container-high)" }}
+              className="g21-btn-secondary px-3.5 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer"
             >
               取消
             </button>
             <button
               onClick={handleRun}
               disabled={busy || selectedCols.length === 0}
-              className="px-5 h-9 rounded-full text-[13px] font-semibold cursor-pointer disabled:opacity-40 hover:brightness-105 transition-all"
-              style={{
-                backgroundColor: "var(--md-primary)",
-                color: "var(--md-on-primary)",
-              }}
+              className="g21-btn-primary px-4 h-8 rounded-[4px] text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
             >
               {busy ? "处理中..." : "确认"}
             </button>

@@ -5,9 +5,8 @@ use uuid::Uuid;
 
 use crate::core::error::{GridError, GridResult};
 use crate::core::types::{
-    quote_ident, ColumnMeta, ColumnType, ExportConfig, ExportTemplate, FilterSpec, ImportSpec,
-    ProgressPayload, SelectionStats, SheetMeta, SortSpec, SqlSnippet, TopValueItem,
-    ViewportResponse,
+    ColumnType, ExportConfig, ExportTemplate, FilterSpec, ImportSpec, ProgressPayload,
+    SelectionStats, SheetMeta, SortSpec, SqlSnippet, TopValueItem, ViewportResponse,
 };
 use crate::core::workspace::WorkspaceManager;
 use crate::ops::{
@@ -15,8 +14,8 @@ use crate::ops::{
     io_export::{self, ExportResult},
     io_import::{self, ReloadPreviewResponse},
     join_dedup::{
-        self, DedupPreviewResult, DedupRequest, DedupResult, JoinRequest, JoinResult,
-        MergeRequest, MergeResult,
+        self, DedupPreviewResult, DedupRequest, DedupResult, JoinRequest, JoinResult, MergeRequest,
+        MergeResult,
     },
     sql_console::{self, SqlQueryResult},
     structure::{
@@ -78,93 +77,7 @@ pub async fn create_blank_sheet(
     col_count: Option<usize>,
 ) -> GridResult<SheetMeta> {
     let ws_arc = Arc::clone(&ws);
-    run_blocking(move || {
-        let rows = row_count.unwrap_or(100).clamp(1, 100_000);
-        let cols = col_count.unwrap_or(8).clamp(1, 100);
-        let mut inner = ws_arc
-            .inner
-            .lock()
-            .map_err(|e| GridError::Internal(e.to_string()))?;
-
-        let sheet_id = WorkspaceManager::next_sheet_id();
-        let phys = WorkspaceManager::phys_table_name(&sheet_id);
-        let mut columns = Vec::with_capacity(cols);
-        let mut defs = Vec::with_capacity(cols + 1);
-        let mut nulls = Vec::with_capacity(cols);
-        defs.push("__rid BIGINT".to_string());
-        for i in 0..cols {
-            let cid = format!("c{}", i);
-            defs.push(format!("{} VARCHAR", quote_ident(&cid)));
-            nulls.push("NULL::VARCHAR".to_string());
-            columns.push(ColumnMeta {
-                col_id: cid,
-                name: (i + 1).to_string(),
-                data_type: ColumnType::Varchar,
-                width: 140.0,
-            });
-        }
-
-        let alias = match name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("sheet"))
-        {
-            Some(custom) => WorkspaceManager::ensure_unique_alias(&inner.sheets, custom),
-            None => {
-                let mut idx = 1usize;
-                loop {
-                    let cand = format!("Sheet{}", idx);
-                    if !inner
-                        .sheets
-                        .iter()
-                        .any(|s| s.alias.eq_ignore_ascii_case(&cand))
-                    {
-                        break cand;
-                    }
-                    idx += 1;
-                }
-            }
-        };
-        let meta = SheetMeta {
-            sheet_id: sheet_id.clone(),
-            alias,
-            columns,
-            total_rows: rows,
-            visible_rows: rows,
-            is_dirty: false,
-            has_active_view: false,
-            sort_specs: Vec::new(),
-            filter_specs: Vec::new(),
-            import_spec: None,
-            can_undo: false,
-            can_redo: false,
-            import_warnings: Vec::new(),
-        };
-
-        let tx_res: GridResult<()> = (|| {
-            inner.conn.execute_batch("BEGIN TRANSACTION;")?;
-            inner.conn.execute_batch(&format!(
-                "CREATE TABLE {phys} ({defs});
-                 INSERT INTO {phys} SELECT i::BIGINT, {nulls} FROM range({rows}) t(i);",
-                phys = quote_ident(&phys),
-                defs = defs.join(", "),
-                nulls = nulls.join(", "),
-                rows = rows
-            ))?;
-            WorkspaceManager::sync_sheet_view(&inner.conn, &meta)?;
-            inner.conn.execute_batch("COMMIT;")?;
-            Ok(())
-        })();
-        if let Err(err) = tx_res {
-            let _ = inner.conn.execute_batch("ROLLBACK;");
-            return Err(err);
-        }
-
-        inner.sheets.push(meta.clone());
-        inner.deltas.entry(sheet_id).or_default();
-        Ok(meta)
-    })
-    .await
+    run_blocking(move || ws_arc.create_blank_sheet(name.as_deref(), row_count, col_count)).await
 }
 
 #[tauri::command]
@@ -259,7 +172,9 @@ pub async fn get_viewport(
 ) -> GridResult<ViewportResponse> {
     let ws_arc = Arc::clone(&ws);
     run_blocking(move || {
-        view::get_viewport(&ws_arc, &sheet_id, start_row, row_count, start_col, col_count)
+        view::get_viewport(
+            &ws_arc, &sheet_id, start_row, row_count, start_col, col_count,
+        )
     })
     .await
 }
@@ -277,10 +192,7 @@ pub async fn apply_sort_filter(
 }
 
 #[tauri::command]
-pub async fn clear_view(
-    ws: State<'_, SharedWorkspace>,
-    sheet_id: String,
-) -> GridResult<SheetMeta> {
+pub async fn clear_view(ws: State<'_, SharedWorkspace>, sheet_id: String) -> GridResult<SheetMeta> {
     let ws_arc = Arc::clone(&ws);
     run_blocking(move || view::clear_view(&ws_arc, &sheet_id)).await
 }
@@ -436,16 +348,6 @@ pub async fn cast_column_apply(
         structure::cast_column_apply(&ws_arc, &sheet_id, &col_id, target_type, nullify_invalid)
     })
     .await
-}
-
-#[tauri::command]
-pub async fn append_rows(
-    ws: State<'_, SharedWorkspace>,
-    sheet_id: String,
-    count: u64,
-) -> GridResult<SheetMeta> {
-    let ws_arc = Arc::clone(&ws);
-    run_blocking(move || structure::append_rows(&ws_arc, &sheet_id, count)).await
 }
 
 #[tauri::command]

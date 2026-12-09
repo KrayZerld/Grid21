@@ -7,10 +7,9 @@ use serde::{Deserialize, Serialize};
 
 pub use cells::{clear_column_range, edit_cells, redo, undo};
 pub use columns::{
-    add_column, cast_column_apply, cast_column_preview, drop_column, rename_column,
-    reorder_columns,
+    add_column, cast_column_apply, cast_column_preview, drop_column, rename_column, reorder_columns,
 };
-pub use rows::{append_rows, delete_rows, paste_tsv};
+pub use rows::{delete_rows, paste_tsv};
 pub use search_replace::{find_matches, replace_all};
 
 use crate::core::types::SheetMeta;
