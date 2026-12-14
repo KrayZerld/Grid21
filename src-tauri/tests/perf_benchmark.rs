@@ -1,9 +1,9 @@
 use std::time::Instant;
 
-use grid21_lib::core::session::SessionContext;
-use grid21_lib::core::types::{quote_ident, ColumnMeta, ColumnType, SheetMeta};
-use grid21_lib::core::workspace::WorkspaceManager;
-use grid21_lib::ops::{
+use grid21_lib::domain::core::session::SessionContext;
+use grid21_lib::domain::core::types::{quote_ident, ColumnMeta, ColumnType, SheetMeta};
+use grid21_lib::domain::core::workspace::WorkspaceManager;
+use grid21_lib::domain::ops::{
     autofill::{self, AutofillRequest},
     join_dedup::{self, DedupRequest},
     view,
@@ -120,9 +120,11 @@ fn benchmark_5m_rows_viewport_autofill_and_dedup() {
             ))
             .unwrap();
     }
+    let expected_revision = ws.inner.lock().unwrap().sheet_revision(&sheet_id);
     let fill_res = autofill::run_autofill(
         &ws,
         AutofillRequest {
+            expected_revision,
             sheet_id: sheet_id.clone(),
             col_id: "c3".into(),
             source_start_row: 0,

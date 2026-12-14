@@ -71,6 +71,7 @@ export interface SheetMeta {
 }
 
 export interface ViewportResponse {
+  revision: number;
   sheetId: string;
   startRow: number;
   startCol: number;
@@ -109,6 +110,7 @@ export interface CellEditInput {
 }
 
 export interface CellEditResult {
+  revision: number;
   sheet: SheetMeta;
   resolvedValues: (string | null)[];
   formulaHint: string | null;
@@ -205,6 +207,7 @@ export interface DedupResult {
 }
 
 export interface AutofillRequest {
+  expectedRevision: number;
   sheetId: string;
   colId: string;
   sourceStartRow: number;
@@ -252,6 +255,10 @@ export interface ExportResult {
   elapsedMs: number;
 }
 
+export interface ExportTemplateField extends ExportFieldConfig {
+  sourceName?: string;
+}
+
 export interface ExportTemplate {
   id: string;
   name: string;
@@ -263,7 +270,7 @@ export interface ExportTemplate {
   xlsxSplitMode: "sheets" | "files";
   xlsxChunkRows: number;
   parquetCompression: "snappy" | "zstd";
-  fields: ExportFieldConfig[];
+  fields: ExportTemplateField[];
 }
 
 export interface SqlSnippet {
@@ -295,6 +302,7 @@ export interface GridSelection {
 }
 
 export interface FormulaHint {
+  revision: number;
   sheetId: string;
   row: number;
   colId: string;

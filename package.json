@@ -1,6 +1,6 @@
 {
   "name": "grid21",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -17,6 +17,8 @@
     "tauri:build": "tauri build --no-bundle"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@tauri-apps/api": "~2.12.0",
     "@tauri-apps/plugin-dialog": "~2.8.0",
     "lucide-react": "^0.475.0",

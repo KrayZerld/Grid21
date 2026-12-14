@@ -1,15 +1,15 @@
 use std::fs;
 
 use encoding_rs::GB18030;
-use grid21_lib::core::delta::flush_sheet_delta;
-use grid21_lib::core::error::GridError;
-use grid21_lib::core::session::SessionContext;
-use grid21_lib::core::types::{
+use grid21_lib::domain::core::delta::flush_sheet_delta;
+use grid21_lib::domain::core::error::GridError;
+use grid21_lib::domain::core::session::SessionContext;
+use grid21_lib::domain::core::types::{
     ColumnType, ExportConfig, ExportFieldConfig, ExportTemplate, FilterKind, FilterSpec,
     ImportSpec, SortSpec, SqlSnippet,
 };
-use grid21_lib::core::workspace::WorkspaceManager;
-use grid21_lib::ops::{
+use grid21_lib::domain::core::workspace::{CloseSheetResult, WorkspaceManager};
+use grid21_lib::domain::ops::{
     autofill::{self, AutofillRequest},
     formula, io_export, io_import,
     join_dedup::{self, DedupRequest, JoinBringCol, JoinKeyPair, JoinRequest, MergeRequest},
@@ -25,6 +25,136 @@ fn make_test_ws() -> (tempfile::TempDir, WorkspaceManager) {
     let cfg = dir.path().join("config");
     let ws = WorkspaceManager::new_with_paths(sess, cfg).unwrap();
     (dir, ws)
+}
+
+fn revision(ws: &WorkspaceManager, id: &str) -> u64 {
+    ws.inner.lock().unwrap().sheet_revision(id)
+}
+
+#[test]
+fn preview_after_large_csv_prefix() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("skip.csv");
+    let content = format!("{}名称,值\n\"跨\n行\",42\n", "示例,12345\n".repeat(30000));
+    let utf16: Vec<u8> = content.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    for (encoding, bytes) in [("utf8", content.as_bytes()), ("utf16le", utf16.as_slice())] {
+        fs::write(&path, bytes).unwrap();
+        let mut spec = ImportSpec {
+            source_path: path.to_string_lossy().into_owned(),
+            format: "csv".into(),
+            encoding: encoding.into(),
+            delimiter: ",".into(),
+            has_header: true,
+            skip_rows: 30000,
+            ignore_errors: false,
+            sheet_name: None,
+        };
+        let preview = io_import::preview_reload(&spec).unwrap();
+        assert_eq!(preview.headers, ["名称", "值"]);
+        assert_eq!(preview.rows[0][0].as_deref(), Some("跨\n行"));
+        spec.skip_rows += 2;
+        assert!(io_import::preview_reload(&spec).unwrap().headers.is_empty());
+    }
+}
+
+#[test]
+fn stale_autofill_after_undo_keeps_redo_history() {
+    let (_dir, ws) = make_test_ws();
+    let id = ws
+        .create_blank_sheet(None, Some(4), Some(1))
+        .unwrap()
+        .sheet_id;
+    let edit = structure::edit_cells(
+        &ws,
+        &id,
+        revision(&ws, &id),
+        vec![CellEditInput {
+            view_row: 0,
+            col_id: "c0".into(),
+            value: Some("=1+1".into()),
+        }],
+    )
+    .unwrap();
+    assert!(edit.formula_hint.is_some());
+    structure::undo(&ws, &id).unwrap();
+    let before = revision(&ws, &id);
+    let result = autofill::run_autofill(
+        &ws,
+        AutofillRequest {
+            expected_revision: edit.revision,
+            sheet_id: id.clone(),
+            col_id: "c0".into(),
+            source_start_row: 0,
+            source_end_row: 0,
+            target_end_row: Some(1),
+            force_increment: false,
+            formula_expr: edit.formula_hint,
+        },
+    );
+    assert!(matches!(result, Err(GridError::InvalidArgument(_))));
+    assert_eq!(revision(&ws, &id), before);
+    assert!(ws.list_sheets().unwrap()[0].can_redo);
+    structure::redo(&ws, &id).unwrap();
+}
+
+#[test]
+fn large_paste_requires_confirmation_before_append_or_history_change() {
+    let (_dir, ws) = make_test_ws();
+    let id = ws
+        .create_blank_sheet(None, Some(2), Some(1))
+        .unwrap()
+        .sheet_id;
+    let rev = || revision(&ws, &id);
+    assert!(structure::paste_tsv(&ws, &id, rev(), 2, 0, "bad", false).is_err());
+    structure::paste_tsv(&ws, &id, rev(), 0, 0, "first", false).unwrap();
+    let before = rev();
+    let text = "x\n".repeat(5001);
+    assert!(matches!(
+        structure::paste_tsv(&ws, &id, before, 0, 0, &text, false),
+        Err(GridError::PasteConfirmationRequired(5001))
+    ));
+    assert_eq!(rev(), before);
+    let sheet = &ws.list_sheets().unwrap()[0];
+    assert_eq!(sheet.total_rows, 2);
+    assert!(sheet.can_undo);
+    structure::undo(&ws, &id).unwrap();
+    assert!(structure::paste_tsv(&ws, &id, before, 0, 0, &text, true).is_err());
+    let done = structure::paste_tsv(&ws, &id, rev(), 0, 0, &text, true).unwrap();
+    assert_eq!(done.total_rows, 5001);
+    assert!(!done.can_undo && !done.can_redo);
+    let clipped = "1\t".repeat(5000);
+    assert!(
+        structure::paste_tsv(&ws, &id, rev(), 0, 0, &clipped, false)
+            .unwrap()
+            .can_undo
+    );
+}
+
+#[test]
+fn close_sheet_requires_confirmation_for_the_current_revision() {
+    let (_dir, ws) = make_test_ws();
+    let clean = ws.create_blank_sheet(None, None, None).unwrap();
+    assert!(matches!(
+        ws.close_sheet(&clean.sheet_id, None).unwrap(),
+        CloseSheetResult::Closed
+    ));
+
+    let id = ws.create_blank_sheet(None, None, None).unwrap().sheet_id;
+    let request = || match ws.close_sheet(&id, None).unwrap() {
+        CloseSheetResult::NeedsConfirmation { revision, .. } => revision,
+        CloseSheetResult::Closed => panic!("dirty sheet was discarded"),
+    };
+    structure::paste_tsv(&ws, &id, revision(&ws, &id), 0, 0, "first", false).unwrap();
+    let first = request();
+    structure::paste_tsv(&ws, &id, revision(&ws, &id), 0, 0, "second", false).unwrap();
+    assert!(ws.close_sheet(&id, Some(first)).is_err());
+    let vp = view::get_viewport(&ws, &id, 0, 1, 0, 1).unwrap();
+    assert_eq!(vp.cells[0][0].as_deref(), Some("second"));
+    assert!(matches!(
+        ws.close_sheet(&id, Some(request())).unwrap(),
+        CloseSheetResult::Closed
+    ));
+    assert!(ws.list_sheets().unwrap().is_empty());
 }
 
 #[test]
@@ -66,6 +196,9 @@ fn test_gbk_csv_import_preserves_leading_zeros_and_id_card() {
     let err = structure::edit_cells(
         &ws,
         &sheet.sheet_id,
+        view::get_viewport(&ws, &sheet.sheet_id, 0, 1, 0, 1)
+            .unwrap()
+            .revision,
         vec![CellEditInput {
             view_row: 0,
             col_id: "c2".into(),
@@ -91,6 +224,9 @@ fn test_delta_flush_rollback_preserves_pending_edits_and_readonly_stats_no_flush
     structure::edit_cells(
         &ws,
         &sheet.sheet_id,
+        view::get_viewport(&ws, &sheet.sheet_id, 0, 1, 0, 1)
+            .unwrap()
+            .revision,
         vec![CellEditInput {
             view_row: 0,
             col_id: "c1".into(),
@@ -151,6 +287,9 @@ fn test_batch_edit_and_paste_tsv_failure_no_partial_pollution() {
     let err = structure::edit_cells(
         &ws,
         &sheet.sheet_id,
+        view::get_viewport(&ws, &sheet.sheet_id, 0, 1, 0, 1)
+            .unwrap()
+            .revision,
         vec![
             CellEditInput {
                 view_row: 0,
@@ -172,8 +311,16 @@ fn test_batch_edit_and_paste_tsv_failure_no_partial_pollution() {
     assert!(!vp.delta_flags[0][1]);
 
     // 粘贴超出末尾且第 3 行类型非法 -> 既不能修改旧数据，也不能残留追加空行
-    let paste_err =
-        structure::paste_tsv(&ws, &sheet.sheet_id, 0, 1, "111\n222\ninvalid_int\n").unwrap_err();
+    let paste_err = structure::paste_tsv(
+        &ws,
+        &sheet.sheet_id,
+        revision(&ws, &sheet.sheet_id),
+        0,
+        1,
+        "111\n222\ninvalid_int\n",
+        false,
+    )
+    .unwrap_err();
     assert!(matches!(paste_err, GridError::TypeValidation(_)));
     let sheets_after = ws.list_sheets().unwrap();
     assert_eq!(sheets_after[0].total_rows, 2);
@@ -184,9 +331,11 @@ fn test_batch_edit_and_paste_tsv_failure_no_partial_pollution() {
     structure::paste_tsv(
         &ws,
         &sheet.sheet_id,
+        revision(&ws, &sheet.sheet_id),
         0,
         0,
         "\"line1\nline2\"\t30\n\t40\n3\t50\n",
+        false,
     )
     .unwrap();
     let vp3 = view::get_viewport(&ws, &sheet.sheet_id, 0, 5, 0, 2).unwrap();
@@ -276,9 +425,43 @@ fn test_delta_undo_redo_filter_view_and_magic_null_string() {
     assert!(filtered.has_active_view);
     assert_eq!(filtered.visible_rows, 2);
 
+    let sorted = view::get_viewport(&ws, &sheet.sheet_id, 0, 2, 0, 3).unwrap();
+    assert_ne!(null_vp.row_ids[0], sorted.row_ids[0]);
+    let stale = structure::edit_cells(
+        &ws,
+        &sheet.sheet_id,
+        null_vp.revision,
+        vec![CellEditInput {
+            view_row: 0,
+            col_id: "c1".into(),
+            value: Some("wrong row".into()),
+        }],
+    );
+    assert!(matches!(stale, Err(GridError::InvalidArgument(_))));
+    assert!(matches!(
+        structure::paste_tsv(&ws, &sheet.sheet_id, null_vp.revision, 0, 0, "wrong", false),
+        Err(GridError::InvalidArgument(_))
+    ));
+    assert!(
+        structure::clear_column_range(&ws, &sheet.sheet_id, "c1", 0, 0, null_vp.revision).is_err()
+    );
+    assert!(structure::clear_column_range(
+        &ws,
+        &sheet.sheet_id,
+        "c1",
+        0,
+        sorted.total_visible_rows,
+        sorted.revision
+    )
+    .is_err());
+    let after = view::get_viewport(&ws, &sheet.sheet_id, 0, 2, 0, 3).unwrap();
+    assert_eq!(after.cells, sorted.cells);
+    assert_eq!(after.revision, sorted.revision);
+
     structure::edit_cells(
         &ws,
         &sheet.sheet_id,
+        sorted.revision,
         vec![CellEditInput {
             view_row: 0,
             col_id: "c1".into(),
@@ -481,6 +664,7 @@ fn test_formula_ast_security_and_vectorized_autofill_no_lpad_truncation() {
     let fill_code = autofill::run_autofill(
         &ws,
         AutofillRequest {
+            expected_revision: revision(&ws, &sheet.sheet_id),
             sheet_id: sheet.sheet_id.clone(),
             col_id: "c0".into(),
             source_start_row: 0,
@@ -510,6 +694,9 @@ fn test_formula_ast_security_and_vectorized_autofill_no_lpad_truncation() {
     let edit_res = structure::edit_cells(
         &ws,
         &sheet.sheet_id,
+        view::get_viewport(&ws, &sheet.sheet_id, 0, 1, 0, 1)
+            .unwrap()
+            .revision,
         vec![CellEditInput {
             view_row: 0,
             col_id: "c3".into(),
@@ -524,6 +711,7 @@ fn test_formula_ast_security_and_vectorized_autofill_no_lpad_truncation() {
     autofill::run_autofill(
         &ws,
         AutofillRequest {
+            expected_revision: revision(&ws, &sheet.sheet_id),
             sheet_id: sheet.sheet_id.clone(),
             col_id: "c3".into(),
             source_start_row: 0,
@@ -538,6 +726,168 @@ fn test_formula_ast_security_and_vectorized_autofill_no_lpad_truncation() {
     assert_eq!(vp_calc.cells[0][0].as_deref(), Some("120.0"));
 
     ws.shutdown_cleanup();
+}
+
+#[test]
+fn reload_rejects_edits_during_staging_and_preserves_undo() {
+    let (dir, ws) = make_test_ws();
+    let source = dir.path().join("reload.csv");
+    fs::write(&source, "id,label\n1,old\n2,other\n").unwrap();
+    let sheets = io_import::import_file(&ws, source.to_str().unwrap(), |_, _, _| {}).unwrap();
+    let id = &sheets[0].sheet_id;
+    let spec = sheets[0].import_spec.as_ref().unwrap();
+    fs::write(&source, "id,label\n1,reloaded\n2,other\n").unwrap();
+    let mut edited = false;
+    let result = io_import::reload_sheet(&ws, id, spec, |stage, _, _| {
+        if stage == "finalize" && !edited {
+            structure::paste_tsv(&ws, id, revision(&ws, id), 0, 1, "new edit", false).unwrap();
+            edited = true;
+        }
+    });
+    assert!(edited);
+    assert!(matches!(result, Err(GridError::InvalidArgument(_))));
+    let cell = || view::get_viewport(&ws, id, 0, 1, 0, 2).unwrap().cells[0][1].clone();
+    assert_eq!(cell().as_deref(), Some("new edit"));
+    structure::undo(&ws, id).unwrap();
+    assert_eq!(cell().as_deref(), Some("old"));
+    io_import::reload_sheet(&ws, id, spec, |_, _, _| {}).unwrap();
+    assert_eq!(cell().as_deref(), Some("reloaded"));
+}
+
+#[test]
+fn old_and_new_template_fields_round_trip() {
+    use grid21_lib::domain::core::types::ExportTemplateField;
+    let old = serde_json::json!({"colId":"c0","outputName":"ID","included":true,
+        "forceText":false,"dateFormat":null,"decimalPlaces":null});
+    let mut field: ExportTemplateField = serde_json::from_value(old.clone()).unwrap();
+    assert!(field.source_name.is_none());
+    assert_eq!(serde_json::to_value(&field).unwrap(), old);
+    field.source_name = Some("订单号".into());
+    let saved = serde_json::to_value(&field).unwrap();
+    assert_eq!(saved["sourceName"], "订单号");
+    assert_eq!(saved["outputName"], "ID");
+}
+
+#[test]
+fn bigint_decimal_export_preserves_all_digits_and_types() {
+    use calamine::{Data, Reader};
+    let (dir, ws) = make_test_ws();
+    let source = dir.path().join("input.csv");
+    let values = [
+        "9007199254740993",
+        "-9223372036854775808",
+        "9223372036854775807",
+        "42",
+    ];
+    fs::write(&source, format!("id\n{}\n", values.join("\n"))).unwrap();
+    let sheet = io_import::import_file(&ws, source.to_str().unwrap(), |_, _, _| {}).unwrap();
+    let id = &sheet[0].sheet_id;
+    structure::cast_column_apply(&ws, id, "c0", ColumnType::BigInt, false).unwrap();
+    let mut cfg = ExportConfig {
+        sheet_id: id.clone(),
+        target_path: String::new(),
+        format: String::new(),
+        use_active_view: false,
+        delimiter: String::new(),
+        encoding: "utf8".into(),
+        quote_all: false,
+        null_repr: "NULL".into(),
+        xlsx_split_mode: "files".into(),
+        xlsx_chunk_rows: 100,
+        parquet_compression: "snappy".into(),
+        fields: vec![ExportFieldConfig {
+            col_id: "c0".into(),
+            output_name: "id".into(),
+            included: true,
+            force_text: false,
+            date_format: None,
+            decimal_places: Some(2),
+        }],
+    };
+    for format in ["csv", "tsv", "xlsx", "parquet"] {
+        let out = dir.path().join(format!("ids.{format}"));
+        cfg.format = format.into();
+        cfg.target_path = out.to_string_lossy().into_owned();
+        io_export::run_export(&ws, &cfg, |_, _, _| {}).unwrap();
+        match format {
+            "csv" | "tsv" => {
+                let text = fs::read_to_string(out).unwrap();
+                assert_eq!(
+                    text.lines().skip(1).collect::<Vec<_>>(),
+                    values.map(|v| format!("{v}.00"))
+                );
+            }
+            "xlsx" => {
+                let mut wb: calamine::Xlsx<_> = calamine::open_workbook(out).unwrap();
+                let cells = wb.worksheet_range("Sheet1").unwrap();
+                for (row, v) in values[..3].iter().enumerate() {
+                    assert_eq!(cells.get((row + 1, 0)), Some(&Data::String(v.to_string())));
+                }
+                assert_eq!(cells.get((4, 0)), Some(&Data::Float(42.0)));
+                let styles = wb.worksheet_style("Sheet1").unwrap();
+                assert_eq!(
+                    styles
+                        .get((4, 0))
+                        .unwrap()
+                        .number_format
+                        .as_ref()
+                        .unwrap()
+                        .format_code,
+                    "0.00"
+                );
+            }
+            _ => {
+                let result = io_import::import_file(&ws, &cfg.target_path, |_, _, _| {}).unwrap();
+                assert_eq!(result[0].columns[0].data_type, ColumnType::BigInt);
+                let vp = view::get_viewport(&ws, &result[0].sheet_id, 0, 4, 0, 1).unwrap();
+                for (row, v) in values.iter().enumerate() {
+                    assert_eq!(vp.cells[row][0].as_deref(), Some(*v));
+                }
+            }
+        }
+    }
+
+    cfg.format = "xlsx".into();
+    cfg.xlsx_chunk_rows = 2;
+    cfg.target_path = dir.path().join("split.xlsx").to_string_lossy().into_owned();
+    let old = dir.path().join("split_part2.xlsx");
+    fs::write(&old, b"keep").unwrap();
+    let err = io_export::run_export(&ws, &cfg, |_, _, _| {}).unwrap_err();
+    assert!(err.to_string().contains("第 2 个分片"));
+    assert_eq!(fs::read(old).unwrap(), b"keep");
+    assert!(!dir.path().join("split_part1.xlsx").exists());
+
+    // 文本导入的前导零和超长标识符不参与数值舍入。
+    let raw = "000900719925474099312345";
+    fs::write(&source, format!("id\n{raw}\n42\n")).unwrap();
+    let strings = io_import::import_file(&ws, source.to_str().unwrap(), |_, _, _| {}).unwrap();
+    cfg.sheet_id = strings[0].sheet_id.clone();
+    for format in ["csv", "tsv", "parquet", "xlsx"] {
+        let out = dir.path().join(format!("text.{format}"));
+        cfg.target_path = out.to_string_lossy().into_owned();
+        cfg.format = format.into();
+        io_export::run_export(&ws, &cfg, |_, _, _| {}).unwrap();
+        if matches!(format, "csv" | "tsv") {
+            assert_eq!(fs::read_to_string(out).unwrap().lines().nth(1), Some(raw));
+        } else {
+            let re = io_import::import_file(&ws, &cfg.target_path, |_, _, _| {}).unwrap();
+            let vp = view::get_viewport(&ws, &re[0].sheet_id, 0, 1, 0, 1).unwrap();
+            assert_eq!(vp.cells[0][0].as_deref(), Some(raw));
+        }
+    }
+    cfg.sheet_id = id.clone();
+    cfg.xlsx_chunk_rows = 100;
+    cfg.fields[0].force_text = true;
+    cfg.fields[0].date_format = Some("%Y".into());
+    cfg.target_path = dir
+        .path()
+        .join("forced.xlsx")
+        .to_string_lossy()
+        .into_owned();
+    io_export::run_export(&ws, &cfg, |_, _, _| {}).unwrap();
+    let mut wb: calamine::Xlsx<_> = calamine::open_workbook(&cfg.target_path).unwrap();
+    let cells = wb.worksheet_range("Sheet1").unwrap();
+    assert_eq!(cells.get((4, 0)), Some(&Data::String("42".into())));
 }
 
 #[test]
@@ -1188,7 +1538,15 @@ fn test_merge_sheets_intersection_and_single_column_clear_range() {
     assert_eq!(vp_m.cells[2][3].as_deref(), Some(sa.alias.as_str()));
 
     // 2. 单列选区清空测试：小选区（≤ 5,000 行）可撤销，大选区（> 5,000 行）走向量化且仅清可见行
-    let clr_small = structure::clear_column_range(&ws, &merged.sheet.sheet_id, "c2", 1, 2).unwrap();
+    let clr_small = structure::clear_column_range(
+        &ws,
+        &merged.sheet.sheet_id,
+        "c2",
+        1,
+        2,
+        revision(&ws, &merged.sheet.sheet_id),
+    )
+    .unwrap();
     assert!(!clr_small.used_vectorized_sql);
     assert_eq!(clr_small.cleared_rows, 2);
     assert!(clr_small.sheet.can_undo);
@@ -1234,7 +1592,15 @@ fn test_merge_sheets_intersection_and_single_column_clear_range() {
     .unwrap();
     assert_eq!(filtered.visible_rows, 5500);
 
-    let clr_big = structure::clear_column_range(&ws, &s6k.sheet_id, "c1", 0, 5499).unwrap();
+    let clr_big = structure::clear_column_range(
+        &ws,
+        &s6k.sheet_id,
+        "c1",
+        0,
+        5499,
+        revision(&ws, &s6k.sheet_id),
+    )
+    .unwrap();
     assert!(clr_big.used_vectorized_sql);
     assert_eq!(clr_big.cleared_rows, 5500);
 
@@ -1499,6 +1865,9 @@ fn test_security_audit_regressions_sql_bypass_i64_min_parquet_preview_and_revisi
     structure::edit_cells(
         &ws,
         &sheet.sheet_id,
+        view::get_viewport(&ws, &sheet.sheet_id, 0, 1, 0, 1)
+            .unwrap()
+            .revision,
         vec![CellEditInput {
             view_row: 0,
             col_id: "c1".into(),

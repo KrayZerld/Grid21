@@ -1,302 +1,90 @@
-@import "tailwindcss";
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@import "./shell/styles/tokens.css";
 
-@theme {
-  --font-sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
-  --font-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", ui-monospace, monospace;
-}
-
+/* ============================================================
+   Grid21 Domain Tokens (Canvas 2D 瑞士印刷报表色板 + Monaco 浮层)
+   ============================================================ */
 :root {
-  color-scheme: light;
-  accent-color: #b94a34;
+  /* Grid21 钢蓝数字语义色（与松石绿主色防撞色） */
+  --grid-num-fg: #2b5b84;
+  --grid-num-soft: rgba(43, 91, 132, 0.09);
 
-  /* Swiss Editorial Paper Light (象牙纸白 + 瑞士朱陶/印泥赤) */
-  --md-primary: #b94a34;
-  --md-on-primary: #fffcf8;
-  --md-primary-container: rgba(185, 74, 52, 0.09);
-  --md-on-primary-container: #8f3422;
-  --md-secondary: #57524a;
-  --md-secondary-container: #ede8df;
-  --md-on-secondary-container: #26231e;
-  --md-tertiary: #2f6657;
-  --md-tertiary-container: rgba(47, 102, 87, 0.09);
-  --md-error: #b42318;
-  --md-on-error: #fffcf8;
-  --md-error-container: #fdf0ed;
-  --md-on-error-container: #8a1c14;
+  --grid-accent-ink: #135c4a;
+  --grid-danger-ink-on: #fcfcfb;
 
-  --md-surface: #faf8f4;
-  --md-surface-dim: #eae4da;
-  --md-surface-container-lowest: #fffdf9;
-  --md-surface-container-low: #f4f0e8;
-  --md-surface-container: #eee9df;
-  --md-surface-container-high: #e7e1d5;
-  --md-surface-container-highest: #ddd6c8;
-  --md-on-surface: #1c1a17;
-  --md-on-surface-variant: #655f55;
-  --md-outline: #9c9487;
-  --md-outline-variant: #dbd4c7;
-
-  /* Swiss Editorial Elevation & Focus (极轻阴影 + 清晰纸面结构线) */
-  --g21-focus-ring: rgba(185, 74, 52, 0.18);
-  --g21-highlight-top: rgba(255, 253, 249, 0.72);
-  --g21-shadow-modal: 0 20px 44px -16px rgba(28, 26, 23, 0.18), 0 0 0 1px rgba(28, 26, 23, 0.06);
-  --g21-shadow-popover: 0 12px 28px -10px rgba(28, 26, 23, 0.14), 0 0 0 1px rgba(28, 26, 23, 0.06);
-
-  /* Canvas Grid Tokens Light (瑞士印刷报表风：墨色表头底线 + 横线为主 + 极淡竖线) */
-  --grid-bg: #fffdf9;
-  --grid-zebra: #faf7f1;
-  --grid-header-bg: #f4f0e8;
-  --grid-header-hover: #ebe5da;
-  --grid-header-active-bg: rgba(185, 74, 52, 0.08);
-  --grid-line: #eae3d7;
-  --grid-line-v: rgba(156, 148, 135, 0.15);
-  --grid-header-line: #d8d0c2;
-  --grid-header-rule: #3a352e;
-  --grid-text: #1c1a17;
-  --grid-muted: #787166;
-  --grid-null-text: #aba396;
-  --grid-selection-fill: rgba(185, 74, 52, 0.08);
-  --grid-selection-border: #b94a34;
-  --grid-delta-dot: #b4651c;
-  --grid-row-hover: rgba(28, 26, 23, 0.028);
+  /* Canvas Grid Tokens Light */
+  --grid-bg: #fcfcfb;
+  --grid-zebra: #f7f7f5;
+  --grid-header-bg: #f3f3f1;
+  --grid-header-hover: #eaeae6;
+  --grid-header-active-bg: rgba(31, 138, 112, 0.085);
+  --grid-line: #e7e7e3;
+  --grid-line-v: rgba(124, 126, 130, 0.16);
+  --grid-header-line: #dadad5;
+  --grid-header-rule: #2c2e33;
+  --grid-text: #18191b;
+  --grid-muted: #7c7e82;
+  --grid-null-text: #a4a6aa;
+  --grid-selection-fill: rgba(31, 138, 112, 0.09);
+  --grid-selection-border: #1f8a70;
+  --grid-delta-dot: #d97706;
+  --grid-row-hover: rgba(24, 25, 27, 0.026);
 
   /* 表头内敛等宽印刷小标 */
-  --grid-badge-text-bg: rgba(101, 95, 85, 0.08);
-  --grid-badge-text-fg: #655f55;
-  --grid-badge-num-bg: rgba(47, 102, 87, 0.09);
-  --grid-badge-num-fg: #2b5e50;
-  --grid-badge-date-bg: rgba(116, 75, 118, 0.09);
-  --grid-badge-date-fg: #6b456d;
-  --grid-badge-bool-bg: rgba(161, 98, 27, 0.1);
-  --grid-badge-bool-fg: #8c5416;
+  --grid-badge-text-bg: rgba(76, 78, 82, 0.08);
+  --grid-badge-text-fg: #4c4e52;
+  --grid-badge-num-bg: rgba(43, 91, 132, 0.1);
+  --grid-badge-num-fg: #2b5b84;
+  --grid-badge-date-bg: rgba(107, 78, 113, 0.1);
+  --grid-badge-date-fg: #6b4e71;
+  --grid-badge-bool-bg: rgba(154, 96, 22, 0.1);
+  --grid-badge-bool-fg: #9a6016;
 }
 
 :root[data-theme="dark"] {
-  color-scheme: dark;
-  accent-color: #de6f57;
+  --grid-num-fg: #7ab3e0;
+  --grid-num-soft: rgba(122, 179, 224, 0.14);
 
-  /* Swiss Editorial Charcoal Dark (温润暖炭 + 柔和陶红) */
-  --md-primary: #d1624a;
-  --md-on-primary: #fffaf5;
-  --md-primary-container: rgba(222, 111, 87, 0.14);
-  --md-on-primary-container: #f09c88;
-  --md-secondary: #a29a8e;
-  --md-secondary-container: #24211d;
-  --md-on-secondary-container: #e0dad0;
-  --md-tertiary: #6ab09a;
-  --md-tertiary-container: rgba(106, 176, 154, 0.13);
-  --md-error: #e06358;
-  --md-on-error: #2b0a08;
-  --md-error-container: rgba(224, 99, 88, 0.14);
-  --md-on-error-container: #f5b3ac;
+  --grid-accent-ink: #7ce0c6;
+  --grid-danger-ink-on: #18191b;
 
-  --md-surface: #161513;
-  --md-surface-dim: #11100e;
-  --md-surface-container-lowest: #191815;
-  --md-surface-container-low: #1d1b18;
-  --md-surface-container: #22201c;
-  --md-surface-container-high: #2a2722;
-  --md-surface-container-highest: #34302a;
-  --md-on-surface: #ece8e1;
-  --md-on-surface-variant: #a29a8e;
-  --md-outline: #686055;
-  --md-outline-variant: #322e28;
-
-  /* Swiss Editorial Elevation & Focus */
-  --g21-focus-ring: rgba(222, 111, 87, 0.24);
-  --g21-highlight-top: rgba(255, 250, 242, 0.05);
-  --g21-shadow-modal: 0 24px 54px -14px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(236, 232, 225, 0.07);
-  --g21-shadow-popover: 0 14px 32px -10px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(236, 232, 225, 0.08);
-
-  /* Canvas Grid Tokens Dark (暖炭印刷报表风) */
-  --grid-bg: #161513;
-  --grid-zebra: #1a1816;
-  --grid-header-bg: #1e1c19;
-  --grid-header-hover: #272420;
-  --grid-header-active-bg: rgba(222, 111, 87, 0.13);
-  --grid-line: #272420;
-  --grid-line-v: rgba(162, 154, 142, 0.08);
-  --grid-header-line: #34302a;
-  --grid-header-rule: #786f63;
-  --grid-text: #ece8e1;
-  --grid-muted: #8f877b;
-  --grid-null-text: #5e584e;
-  --grid-selection-fill: rgba(222, 111, 87, 0.13);
-  --grid-selection-border: #de6f57;
-  --grid-delta-dot: #e29a47;
-  --grid-row-hover: rgba(236, 232, 225, 0.028);
+  /* Canvas Grid Tokens Dark */
+  --grid-bg: #0f1012;
+  --grid-zebra: #131417;
+  --grid-header-bg: #141518;
+  --grid-header-hover: #1d1f24;
+  --grid-header-active-bg: rgba(69, 196, 165, 0.13);
+  --grid-line: #1f2126;
+  --grid-line-v: rgba(166, 168, 173, 0.08);
+  --grid-header-line: #282b31;
+  --grid-header-rule: #5a5e68;
+  --grid-text: #ecece8;
+  --grid-muted: #72757c;
+  --grid-null-text: #50535b;
+  --grid-selection-fill: rgba(69, 196, 165, 0.14);
+  --grid-selection-border: #45c4a5;
+  --grid-delta-dot: #f2993a;
+  --grid-row-hover: rgba(236, 236, 232, 0.028);
 
   /* 表头内敛等宽印刷小标 */
-  --grid-badge-text-bg: rgba(162, 154, 142, 0.11);
-  --grid-badge-text-fg: #a29a8e;
-  --grid-badge-num-bg: rgba(106, 176, 154, 0.13);
-  --grid-badge-num-fg: #87c7b3;
-  --grid-badge-date-bg: rgba(188, 145, 190, 0.13);
-  --grid-badge-date-fg: #cfa8d1;
-  --grid-badge-bool-bg: rgba(226, 154, 71, 0.13);
-  --grid-badge-bool-fg: #e7b16f;
+  --grid-badge-text-bg: rgba(166, 168, 173, 0.11);
+  --grid-badge-text-fg: #a6a8ad;
+  --grid-badge-num-bg: rgba(122, 179, 224, 0.14);
+  --grid-badge-num-fg: #7ab3e0;
+  --grid-badge-date-bg: rgba(201, 164, 207, 0.13);
+  --grid-badge-date-fg: #c9a4cf;
+  --grid-badge-bool-bg: rgba(229, 169, 86, 0.13);
+  --grid-badge-bool-fg: #e5a956;
 }
 
-html,
-body,
-#root {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  background-color: var(--md-surface);
-  color: var(--md-on-surface);
-  font-family: var(--font-sans);
-  font-size: 13.5px;
-  -webkit-font-smoothing: antialiased;
-}
-
-button,
-input,
-select,
-textarea {
-  font-family: inherit;
-}
-
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
-input[type="checkbox"],
-input[type="radio"] {
-  accent-color: var(--md-primary);
-  cursor: pointer;
-}
-
-input:not([type="checkbox"]):not([type="radio"]):focus,
-select:focus,
-textarea:focus {
-  outline: none;
-}
-
-/* 瑞士排版克制控件：4-6px 小圆角 + 1px 暖灰结构线 */
-.g21-field {
-  background-color: var(--md-surface-container-lowest);
-  border: 1px solid var(--md-outline-variant);
-  color: var(--md-on-surface);
-  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
-}
-
-.g21-field:hover {
-  border-color: var(--md-outline);
-}
-
-.g21-field:focus {
-  border-color: var(--md-primary);
-  box-shadow: 0 0 0 2px var(--g21-focus-ring);
-}
-
-.g21-btn-primary {
-  background-color: var(--md-primary);
-  color: var(--md-on-primary);
-  border: 1px solid color-mix(in srgb, var(--md-primary) 85%, #000000);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  transition: filter 130ms ease, transform 100ms ease, opacity 130ms ease;
-}
-
-.g21-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-}
-
-.g21-btn-primary:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
-.g21-btn-secondary {
-  background-color: var(--md-surface-container-lowest);
-  color: var(--md-on-surface);
-  border: 1px solid var(--md-outline-variant);
-  transition: background-color 130ms ease, border-color 130ms ease, transform 100ms ease;
-}
-
-.g21-btn-secondary:hover:not(:disabled) {
-  background-color: var(--md-surface-container-high);
-  border-color: var(--md-outline);
-}
-
-.g21-btn-secondary:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
-.g21-modal {
-  background-color: var(--md-surface-container-low);
-  border: 1px solid var(--md-outline-variant);
-  box-shadow: var(--g21-shadow-modal);
-}
-
-.g21-popover {
-  background-color: var(--md-surface-container-low);
-  border: 1px solid var(--md-outline-variant);
-  box-shadow: var(--g21-shadow-popover);
-}
-
-.g21-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1px 5px;
-  min-width: 19px;
-  height: 19px;
-  border-radius: 3px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 1;
-  color: var(--md-on-surface-variant);
-  background-color: var(--md-surface-container-lowest);
-  border: 1px solid var(--md-outline-variant);
-}
-
-.g21-section-label {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--md-on-surface-variant);
-}
-
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--md-outline) 42%, transparent);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--md-outline) 72%, transparent);
-}
-
-/* Monaco SQL 浮层（补全联想 / 悬停提示）：确保穿透抽屉与网格层并保持纸面阴影 */
+/* Monaco SQL 浮层（补全联想 / 悬停提示）：低于 overlayStack (51-109) 且穿透抽屉 */
 .monaco-editor .overflowingContentWidgets {
-  z-index: 60 !important;
+  z-index: 45 !important;
 }
 
 .monaco-editor .suggest-widget,
 .monaco-editor .monaco-hover {
-  box-shadow: var(--g21-shadow-popover) !important;
-  border-radius: 5px;
+  box-shadow: var(--swiss-shadow-float) !important;
+  border-radius: var(--radius-modal);
 }
 
 .monaco-editor .suggest-widget .monaco-highlighted-label .highlight {

@@ -3,13 +3,13 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
-use crate::core::error::{GridError, GridResult};
-use crate::core::types::{
+use crate::domain::core::error::{GridError, GridResult};
+use crate::domain::core::types::{
     ColumnType, ExportConfig, ExportTemplate, FilterSpec, ImportSpec, ProgressPayload,
     SelectionStats, SheetMeta, SortSpec, SqlSnippet, TopValueItem, ViewportResponse,
 };
-use crate::core::workspace::WorkspaceManager;
-use crate::ops::{
+use crate::domain::core::workspace::{CloseSheetResult, WorkspaceManager};
+use crate::domain::ops::{
     autofill::{self, AutofillRequest, AutofillResult},
     io_export::{self, ExportResult},
     io_import::{self, ReloadPreviewResponse},
@@ -24,6 +24,41 @@ use crate::ops::{
     },
     view,
 };
+
+use crate::shell::config::{AppConfig, ConfigStore};
+use crate::shell::error::{AppError, AppResult};
+
+pub struct AppState {
+    pub config: Arc<ConfigStore>,
+}
+
+#[tauri::command]
+pub fn get_app_config(state: State<'_, AppState>) -> AppResult<AppConfig> {
+    Ok(state.config.get())
+}
+
+#[tauri::command]
+pub async fn set_theme(theme: String, state: State<'_, AppState>) -> AppResult<AppConfig> {
+    let theme = theme.parse()?;
+    let config = Arc::clone(&state.config);
+    tauri::async_runtime::spawn_blocking(move || config.update(|cfg| cfg.theme = theme))
+        .await
+        .map_err(|err| AppError::Internal(format!("配置写入任务失败: {err}")))?
+}
+
+#[tauri::command]
+pub async fn update_app_preferences(
+    row_height: Option<u32>,
+    show_null_badge: Option<bool>,
+    state: State<'_, AppState>,
+) -> AppResult<AppConfig> {
+    let config = Arc::clone(&state.config);
+    tauri::async_runtime::spawn_blocking(move || {
+        config.update_preferences(row_height, show_null_badge)
+    })
+    .await
+    .map_err(|err| AppError::Internal(format!("配置写入任务失败: {err}")))?
+}
 
 pub type SharedWorkspace = Arc<WorkspaceManager>;
 
@@ -94,9 +129,10 @@ pub async fn rename_sheet(
 pub async fn close_sheet(
     ws: State<'_, SharedWorkspace>,
     sheet_id: String,
-) -> GridResult<Vec<SheetMeta>> {
+    discard_revision: Option<u64>,
+) -> GridResult<CloseSheetResult> {
     let ws_arc = Arc::clone(&ws);
-    run_blocking(move || ws_arc.close_sheet(&sheet_id)).await
+    run_blocking(move || ws_arc.close_sheet(&sheet_id, discard_revision)).await
 }
 
 #[tauri::command]
@@ -264,9 +300,10 @@ pub async fn edit_cells(
     ws: State<'_, SharedWorkspace>,
     sheet_id: String,
     edits: Vec<CellEditInput>,
+    expected_revision: u64,
 ) -> GridResult<CellEditResult> {
     let ws_arc = Arc::clone(&ws);
-    run_blocking(move || structure::edit_cells(&ws_arc, &sheet_id, edits)).await
+    run_blocking(move || structure::edit_cells(&ws_arc, &sheet_id, expected_revision, edits)).await
 }
 
 #[tauri::command]
@@ -365,12 +402,25 @@ pub async fn delete_rows(
 pub async fn paste_tsv(
     ws: State<'_, SharedWorkspace>,
     sheet_id: String,
+    expected_revision: u64,
     start_row: u64,
     start_col: usize,
     tsv: String,
+    confirmed: bool,
 ) -> GridResult<SheetMeta> {
     let ws_arc = Arc::clone(&ws);
-    run_blocking(move || structure::paste_tsv(&ws_arc, &sheet_id, start_row, start_col, &tsv)).await
+    run_blocking(move || {
+        structure::paste_tsv(
+            &ws_arc,
+            &sheet_id,
+            expected_revision,
+            start_row,
+            start_col,
+            &tsv,
+            confirmed,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -426,10 +476,18 @@ pub async fn clear_column_range(
     col_id: String,
     start_row: u64,
     end_row: u64,
+    expected_revision: u64,
 ) -> GridResult<ClearRangeResult> {
     let ws_arc = Arc::clone(&ws);
     run_blocking(move || {
-        structure::clear_column_range(&ws_arc, &sheet_id, &col_id, start_row, end_row)
+        structure::clear_column_range(
+            &ws_arc,
+            &sheet_id,
+            &col_id,
+            start_row,
+            end_row,
+            expected_revision,
+        )
     })
     .await
 }

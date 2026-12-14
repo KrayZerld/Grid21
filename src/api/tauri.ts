@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ThemeMode } from "../shell";
 import type {
   AutofillRequest,
   AutofillResult,
@@ -31,14 +32,37 @@ import type {
   ViewportResponse,
 } from "../types/grid";
 
+export interface WindowGeometry {
+  width: number | null;
+  height: number | null;
+  x: number | null;
+  y: number | null;
+  maximized: boolean;
+}
+
+export interface AppConfig {
+  theme: ThemeMode;
+  windowGeometry: WindowGeometry | null;
+  rowHeight: 30 | 36;
+  showNullBadge: boolean;
+}
+
 export const api = {
+  getAppConfig: () => invoke<AppConfig>("get_app_config"),
+  setTheme: (theme: ThemeMode) => invoke<AppConfig>("set_theme", { theme }),
+  updateAppPreferences: (prefs: { rowHeight?: 30 | 36; showNullBadge?: boolean }) =>
+    invoke<AppConfig>("update_app_preferences", prefs),
+
   listSheets: () => invoke<SheetMeta[]>("list_sheets"),
   hasUnsavedChanges: () => invoke<boolean>("has_unsaved_changes"),
   createBlankSheet: (name?: string, rowCount?: number, colCount?: number) =>
     invoke<SheetMeta>("create_blank_sheet", { name, rowCount, colCount }),
   renameSheet: (sheetId: string, newAlias: string) =>
     invoke<SheetMeta>("rename_sheet", { sheetId, newAlias }),
-  closeSheet: (sheetId: string) => invoke<SheetMeta[]>("close_sheet", { sheetId }),
+  closeSheet: (sheetId: string, discardRevision: number | null = null) =>
+    invoke<
+      { status: "closed" } | { status: "needsConfirmation"; alias: string; revision: number }
+    >("close_sheet", { sheetId, discardRevision }),
 
   importFiles: (paths: string[]) => invoke<SheetMeta[]>("import_files", { paths }),
   previewReload: (spec: ImportSpec) =>
@@ -117,15 +141,17 @@ export const api = {
       endCol,
     }),
 
-  editCells: (sheetId: string, edits: CellEditInput[]) =>
-    invoke<CellEditResult>("edit_cells", { sheetId, edits }),
+  editCells: (sheetId: string, edits: CellEditInput[], expectedRevision: number) =>
+    invoke<CellEditResult>("edit_cells", { sheetId, edits, expectedRevision }),
   clearColumnRange: (
     sheetId: string,
     colId: string,
     startRow: number,
-    endRow: number
+    endRow: number,
+    expectedRevision: number
   ) =>
     invoke<ClearRangeResult>("clear_column_range", {
+      expectedRevision,
       sheetId,
       colId,
       startRow,
@@ -163,8 +189,8 @@ export const api = {
 
   deleteRows: (sheetId: string, startRow: number, endRow: number) =>
     invoke<SheetMeta>("delete_rows", { sheetId, startRow, endRow }),
-  pasteTsv: (sheetId: string, startRow: number, startCol: number, tsv: string) =>
-    invoke<SheetMeta>("paste_tsv", { sheetId, startRow, startCol, tsv }),
+  pasteTsv: (sheetId: string, startRow: number, startCol: number, tsv: string, expectedRevision: number, confirmed = false) =>
+    invoke<SheetMeta>("paste_tsv", { sheetId, startRow, startCol, tsv, expectedRevision, confirmed }),
 
   findMatches: (
     sheetId: string,

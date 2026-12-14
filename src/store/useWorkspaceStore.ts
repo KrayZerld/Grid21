@@ -1,4 +1,13 @@
 import { create } from "zustand";
+import { api } from "../api/tauri";
+import {
+  formatError,
+  isTauriRuntime,
+  useToastStore,
+  type ResolvedTheme,
+  type ThemeMode,
+  type ToastItem,
+} from "../shell";
 import type {
   FormulaHint,
   GridSelection,
@@ -19,6 +28,8 @@ export type ModalKind =
   | "closeConfirm";
 
 export interface HeavyOpPrompt {
+  confirmLabel?: string;
+  onExport?: () => void;
   title: string;
   description: string;
   isActiveViewBlock?: boolean;
@@ -26,27 +37,30 @@ export interface HeavyOpPrompt {
   onExtractNewSheet?: () => Promise<void> | void;
 }
 
-export interface ToastItem {
-  id: string;
-  kind: "info" | "success" | "warning" | "error";
-  message: string;
-}
+export type { ToastItem };
 
 interface WorkspaceStore {
   sheets: SheetMeta[];
+  // 仅后端元数据替换时更新，调整本地列宽不会使在途编辑失效。
+  sheetEpochs: Record<string, number>;
   activeSheetId: string | null;
+  previousSheetId: string | null;
   selection: GridSelection;
   activeCellValue: string;
   activeCellIsNull: boolean;
+  activeCellRevision: number | null;
+  viewportRevision: number | null;
   lastFormulaHint: FormulaHint | null;
   selectionStats: SelectionStats | null;
   gridVersion: number; // 递增以触发 CanvasGrid 清空缓存重绘
 
-  // UI 布局与偏好
-  themeMode: "system" | "light" | "dark";
-  resolvedTheme: "light" | "dark";
+  // UI 布局与偏好（由 Rust config.json 统一持久化）
+  themeMode: ThemeMode;
+  resolvedTheme: ResolvedTheme;
   showNullBadge: boolean;
   rowHeight: 30 | 36;
+  settingsOpen: boolean;
+  pinnedSheetIds: string[];
   sidebarOpen: boolean;
   sidebarWidth: number;
   commandPaletteOpen: boolean;
@@ -54,27 +68,33 @@ interface WorkspaceStore {
   sqlDrawerHeight: number;
   sqlInsertRequest: { text: string; seq: number } | null;
   activeModal: ModalKind;
+  modalInstance: number;
+  closeModalIfCurrent: (instance: number) => void;
+  modalSheetId: string | null;
   heavyOpPrompt: HeavyOpPrompt | null;
   progress: ProgressPayload | null;
   progressTasks: Record<string, ProgressPayload>;
-  toasts: ToastItem[];
   scrollRequest: { row: number; col: number; seq: number } | null;
 
   // Actions
+  bootstrapConfig: () => Promise<void>;
   setSheets: (sheets: SheetMeta[], activateId?: string | null) => void;
-  upsertSheet: (sheet: SheetMeta, activate?: boolean) => void;
+  upsertSheet: (sheet: SheetMeta, activate?: boolean, options?: { closeSettings?: boolean }) => void;
   setActiveSheetId: (id: string | null) => void;
   setSelection: (sel: GridSelection) => void;
-  setActiveCellValue: (val: string, isNull?: boolean) => void;
+  setActiveCellValue: (val: string, isNull: boolean, revision: number | null, viewportRevision?: number | null) => void;
   setLastFormulaHint: (hint: FormulaHint | null) => void;
   setSelectionStats: (stats: SelectionStats | null) => void;
   bumpGridVersion: () => void;
   updateColumnWidthLocal: (sheetId: string, colId: string, width: number) => void;
 
-  setThemeMode: (mode: "system" | "light" | "dark") => void;
-  setResolvedTheme: (t: "light" | "dark") => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  setResolvedTheme: (t: ResolvedTheme) => void;
   setShowNullBadge: (show: boolean) => void;
   setRowHeight: (h: 30 | 36) => void;
+  setSettingsOpen: (open: boolean) => void;
+  toggleSettings: () => void;
+  togglePinSheet: (sheetId: string) => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
   setSidebarWidth: (w: number) => void;
@@ -82,12 +102,12 @@ interface WorkspaceStore {
   setSqlDrawerOpen: (open: boolean) => void;
   setSqlDrawerHeight: (h: number) => void;
   requestSqlInsert: (text: string) => void;
-  setActiveModal: (modal: ModalKind) => void;
+  setActiveModal: (modal: ModalKind, sheetId?: string) => void;
   setHeavyOpPrompt: (prompt: HeavyOpPrompt | null) => void;
   setProgress: (progress: ProgressPayload | null) => void;
   handleProgressEvent: (payload: ProgressPayload) => void;
   pushToast: (kind: ToastItem["kind"], message: string) => void;
-  dismissToast: (id: string) => void;
+  dismissToast: (id: number) => void;
   requestScrollTo: (row: number, col: number) => void;
 }
 
@@ -111,101 +131,172 @@ function mergePreservedColumnWidths(prevSheets: SheetMeta[], incoming: SheetMeta
   return changed ? { ...incoming, columns: mergedCols } : incoming;
 }
 
-const THEME_STORAGE_KEY = "grid21.themeMode";
-const SIDEBAR_OPEN_STORAGE_KEY = "grid21.sidebarOpen";
-
-function loadSavedSidebarOpen(): boolean {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return true;
-    const saved = window.localStorage.getItem(SIDEBAR_OPEN_STORAGE_KEY);
-    if (saved === "false") return false;
-  } catch {
-    // 忽略无存储权限环境
+/** 计算右侧栏顶部最多 N 行展示表：已置顶表（最近置顶在前）+ 未置顶表（最新打开倒序） */
+export function selectTopSidebarSheets(
+  sheets: SheetMeta[],
+  pinnedSheetIds: string[],
+  limit = 3
+): SheetMeta[] {
+  if (sheets.length === 0 || limit <= 0) return [];
+  const byId = new Map<string, SheetMeta>();
+  for (const s of sheets) {
+    byId.set(s.sheetId, s);
   }
-  return true;
-}
 
-function persistSidebarOpen(open: boolean): void {
-  try {
-    if (typeof window !== "undefined" && window.localStorage) {
-      window.localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, String(open));
+  const result: SheetMeta[] = [];
+  const included = new Set<string>();
+
+  for (const id of pinnedSheetIds) {
+    const sheet = byId.get(id);
+    if (sheet && !included.has(id)) {
+      result.push(sheet);
+      included.add(id);
+      if (result.length >= limit) return result;
     }
-  } catch {
-    // 忽略无存储权限环境
   }
+
+  for (let i = sheets.length - 1; i >= 0; i--) {
+    const sheet = sheets[i];
+    if (!included.has(sheet.sheetId)) {
+      result.push(sheet);
+      included.add(sheet.sheetId);
+      if (result.length >= limit) break;
+    }
+  }
+
+  return result;
 }
 
-function loadSavedThemeMode(): "system" | "light" | "dark" {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return "system";
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === "light" || saved === "dark" || saved === "system") {
-      return saved;
-    }
-  } catch {
-    // 忽略无存储权限环境
-  }
-  return "system";
+function selectionInvalid(state: WorkspaceStore, sheet: SheetMeta | undefined) {
+  if (state.activeSheetId !== (sheet?.sheetId ?? null)) return true;
+  if (!sheet) return false;
+  const { anchorRow, focusRow, anchorCol, focusCol } = state.selection;
+  return [anchorRow, focusRow].some((r) => !Number.isInteger(r) || r < 0 || r >= sheet.visibleRows) ||
+    [anchorCol, focusCol].some((c) => !Number.isInteger(c) || c < 0 || c >= sheet.columns.length);
 }
 
-function persistThemeMode(mode: "system" | "light" | "dark"): void {
-  try {
-    if (typeof window !== "undefined" && window.localStorage) {
-      window.localStorage.setItem(THEME_STORAGE_KEY, mode);
-    }
-  } catch {
-    // 忽略无存储权限环境
-  }
+function resetSheetSelection() {
+  return {
+    selection: { anchorRow: 0, anchorCol: 0, focusRow: 0, focusCol: 0 },
+    activeCellValue: "",
+    activeCellIsNull: false,
+    activeCellRevision: null,
+    viewportRevision: null,
+    lastFormulaHint: null,
+    selectionStats: null,
+    scrollRequest: null,
+  };
 }
+
+let preferenceWrites: Promise<unknown> = Promise.resolve();
+
+function enqueuePreferenceWrite(write: () => Promise<unknown>) {
+  const pending = preferenceWrites.then(write);
+  preferenceWrites = pending.catch(() => undefined);
+  return pending;
+}
+
+let themePrefVersion = 0;
+let rowHeightPrefVersion = 0;
+let showNullBadgePrefVersion = 0;
 
 export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   sheets: [],
+  sheetEpochs: {},
   activeSheetId: null,
-  selection: { anchorRow: 0, anchorCol: 0, focusRow: 0, focusCol: 0 },
-  activeCellValue: "",
-  activeCellIsNull: false,
-  lastFormulaHint: null,
-  selectionStats: null,
+  previousSheetId: null,
+  ...resetSheetSelection(),
   gridVersion: 0,
 
-  themeMode: loadSavedThemeMode(),
+  themeMode: "system",
   resolvedTheme:
     typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-color-scheme: dark)").matches
       ? "dark"
       : "light",
-  showNullBadge: false,
+  showNullBadge: true,
   rowHeight: 30,
-  sidebarOpen: loadSavedSidebarOpen(),
+  settingsOpen: false,
+  pinnedSheetIds: [],
+  sidebarOpen: true,
   sidebarWidth: 244,
   commandPaletteOpen: false,
   sqlDrawerOpen: false,
   sqlDrawerHeight: 260,
   sqlInsertRequest: null,
   activeModal: null,
+  modalInstance: 0,
+  modalSheetId: null,
   heavyOpPrompt: null,
   progress: null,
   progressTasks: {},
-  toasts: [],
-  scrollRequest: null,
+
+  bootstrapConfig: async () => {
+    if (!isTauriRuntime()) return;
+    const themeVer = themePrefVersion;
+    const rowHeightVer = rowHeightPrefVersion;
+    const nullBadgeVer = showNullBadgePrefVersion;
+    try {
+      const cfg = await api.getAppConfig();
+      set((state) => ({
+        themeMode: themePrefVersion === themeVer ? cfg.theme : state.themeMode,
+        rowHeight: rowHeightPrefVersion === rowHeightVer ? cfg.rowHeight : state.rowHeight,
+        showNullBadge:
+          showNullBadgePrefVersion === nullBadgeVer ? cfg.showNullBadge : state.showNullBadge,
+      }));
+    } catch (err) {
+      useToastStore.getState().pushToast("error", formatError(err, "读取配置文件失败").message);
+    }
+  },
 
   setSheets: (sheets, activateId) =>
     set((state) => {
+      const previous = new Set(state.sheets);
       const mergedSheets = sheets.map((s) => mergePreservedColumnWidths(state.sheets, s));
+      const hasSheet = (id: string | null) =>
+        id !== null && mergedSheets.some((s) => s.sheetId === id);
+
       let nextActive = activateId !== undefined ? activateId : state.activeSheetId;
-      if (nextActive && !mergedSheets.some((s) => s.sheetId === nextActive)) {
-        nextActive = mergedSheets.length > 0 ? mergedSheets[mergedSheets.length - 1].sheetId : null;
+      if (nextActive && !hasSheet(nextActive)) {
+        if (hasSheet(state.previousSheetId)) {
+          nextActive = state.previousSheetId;
+        } else {
+          nextActive = mergedSheets.length > 0 ? mergedSheets[mergedSheets.length - 1].sheetId : null;
+        }
       } else if (!nextActive && mergedSheets.length > 0) {
         nextActive = mergedSheets[0].sheetId;
       }
+
+      let nextPrevious: string | null = state.previousSheetId;
+      if (nextActive !== state.activeSheetId) {
+        if (state.activeSheetId && hasSheet(state.activeSheetId)) {
+          nextPrevious = state.activeSheetId;
+        }
+      }
+      if (!nextPrevious || nextPrevious === nextActive || !hasSheet(nextPrevious)) {
+        nextPrevious = null;
+      }
+
       return {
         sheets: mergedSheets,
+        lastFormulaHint: state.lastFormulaHint && mergedSheets.some(
+          (s) => s.sheetId === state.lastFormulaHint?.sheetId && previous.has(s)
+        ) ? state.lastFormulaHint : null,
+        sheetEpochs: Object.fromEntries(mergedSheets.map((s) => [s.sheetId,
+          previous.has(s) ? state.sheetEpochs[s.sheetId] : state.gridVersion + 1,
+        ])),
+        ...(selectionInvalid(state, mergedSheets.find((s) => s.sheetId === nextActive)) ? resetSheetSelection() : {}),
+        ...(state.modalSheetId && !hasSheet(state.modalSheetId)
+          ? { activeModal: null, modalSheetId: null, modalInstance: state.modalInstance + 1 }
+          : {}),
         activeSheetId: nextActive,
+        previousSheetId: nextPrevious,
+        pinnedSheetIds: state.pinnedSheetIds.filter((id) => hasSheet(id)),
         gridVersion: state.gridVersion + 1,
       };
     }),
 
-  upsertSheet: (sheet, activate = false) =>
+  upsertSheet: (sheet, activate = false, options) =>
     set((state) => {
       const merged = mergePreservedColumnWidths(state.sheets, sheet);
       const idx = state.sheets.findIndex((s) => s.sheetId === merged.sheetId);
@@ -213,26 +304,61 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
         idx >= 0
           ? state.sheets.map((s, i) => (i === idx ? merged : s))
           : [...state.sheets, merged];
+      const nextActive = activate ? merged.sheetId : state.activeSheetId ?? merged.sheetId;
+
+      let nextPrevious: string | null = state.previousSheetId;
+      if (
+        nextActive !== state.activeSheetId &&
+        state.activeSheetId !== null &&
+        next.some((s) => s.sheetId === state.activeSheetId)
+      ) {
+        nextPrevious = state.activeSheetId;
+      }
+      if (
+        !nextPrevious ||
+        nextPrevious === nextActive ||
+        !next.some((s) => s.sheetId === nextPrevious)
+      ) {
+        nextPrevious = null;
+      }
+
       return {
         sheets: next,
-        activeSheetId: activate ? merged.sheetId : state.activeSheetId ?? merged.sheetId,
+        lastFormulaHint: state.lastFormulaHint?.sheetId === merged.sheetId
+          ? null
+          : state.lastFormulaHint,
+        sheetEpochs: { ...state.sheetEpochs, [merged.sheetId]: state.gridVersion + 1 },
+        ...(selectionInvalid(state, next.find((s) => s.sheetId === nextActive)) ? resetSheetSelection() : {}),
+        activeSheetId: nextActive,
+        previousSheetId: nextPrevious,
+        ...(activate && (options?.closeSettings ?? true) ? { settingsOpen: false } : {}),
         gridVersion: state.gridVersion + 1,
       };
     }),
 
   setActiveSheetId: (id) =>
-    set((state) => ({
-      activeSheetId: id,
-      selection: { anchorRow: 0, anchorCol: 0, focusRow: 0, focusCol: 0 },
-      activeCellValue: "",
-      lastFormulaHint: null,
-      selectionStats: null,
-      gridVersion: state.gridVersion + 1,
-    })),
+    set((state) => {
+      if (id === state.activeSheetId) {
+        return state.settingsOpen ? { settingsOpen: false } : state;
+      }
+      const nextPrevious =
+        id !== null &&
+        state.activeSheetId !== null &&
+        state.sheets.some((s) => s.sheetId === state.activeSheetId)
+          ? state.activeSheetId
+          : null;
+      return {
+        activeSheetId: id,
+        previousSheetId: nextPrevious,
+        settingsOpen: false,
+        ...resetSheetSelection(),
+        gridVersion: state.gridVersion + 1,
+      };
+    }),
 
   setSelection: (selection) => set({ selection }),
-  setActiveCellValue: (activeCellValue, isNull = false) =>
-    set({ activeCellValue, activeCellIsNull: isNull }),
+  setActiveCellValue: (activeCellValue, isNull, activeCellRevision, viewportRevision = activeCellRevision) =>
+    set({ activeCellValue, activeCellIsNull: isNull, activeCellRevision, viewportRevision }),
   setLastFormulaHint: (lastFormulaHint) => set({ lastFormulaHint }),
   setSelectionStats: (selectionStats) => set({ selectionStats }),
   bumpGridVersion: () => set((s) => ({ gridVersion: s.gridVersion + 1 })),
@@ -252,22 +378,47 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     })),
 
   setThemeMode: (themeMode) => {
-    persistThemeMode(themeMode);
+    themePrefVersion += 1;
     set({ themeMode });
+    if (isTauriRuntime()) {
+      void enqueuePreferenceWrite(() => api.setTheme(themeMode)).catch((err) => {
+        useToastStore.getState().pushToast("error", formatError(err, "保存主题设置失败").message);
+      });
+    }
   },
   setResolvedTheme: (resolvedTheme) => set({ resolvedTheme }),
-  setShowNullBadge: (showNullBadge) => set({ showNullBadge }),
-  setRowHeight: (rowHeight) => set({ rowHeight }),
-  setSidebarOpen: (sidebarOpen) => {
-    persistSidebarOpen(sidebarOpen);
-    set({ sidebarOpen });
+  setShowNullBadge: (showNullBadge) => {
+    showNullBadgePrefVersion += 1;
+    set({ showNullBadge });
+    if (isTauriRuntime()) {
+      void enqueuePreferenceWrite(() => api.updateAppPreferences({ showNullBadge })).catch((err) => {
+        useToastStore.getState().pushToast("error", formatError(err, "保存空值徽章设置失败").message);
+      });
+    }
   },
-  toggleSidebar: () =>
+  setRowHeight: (rowHeight) => {
+    rowHeightPrefVersion += 1;
+    set({ rowHeight });
+    if (isTauriRuntime()) {
+      void enqueuePreferenceWrite(() => api.updateAppPreferences({ rowHeight })).catch((err) => {
+        useToastStore.getState().pushToast("error", formatError(err, "保存行高设置失败").message);
+      });
+    }
+  },
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  toggleSettings: () => set((state) => ({ settingsOpen: !state.settingsOpen })),
+  togglePinSheet: (sheetId) =>
     set((state) => {
-      const next = !state.sidebarOpen;
-      persistSidebarOpen(next);
-      return { sidebarOpen: next };
+      if (!state.sheets.some((s) => s.sheetId === sheetId)) return state;
+      const exists = state.pinnedSheetIds.includes(sheetId);
+      return {
+        pinnedSheetIds: exists
+          ? state.pinnedSheetIds.filter((id) => id !== sheetId)
+          : [sheetId, ...state.pinnedSheetIds],
+      };
     }),
+  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
   setSidebarWidth: (sidebarWidth) =>
     set({ sidebarWidth: Math.max(196, Math.min(360, Math.round(sidebarWidth))) }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
@@ -278,7 +429,21 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     set((state) => ({
       sqlInsertRequest: { text, seq: (state.sqlInsertRequest?.seq ?? 0) + 1 },
     })),
-  setActiveModal: (activeModal) => set({ activeModal }),
+  setActiveModal: (activeModal, sheetId) =>
+    set((state) => ({
+      activeModal,
+      modalInstance: state.modalInstance + 1,
+      modalSheetId:
+        activeModal === "reload" || activeModal === "export" ||
+        activeModal === "dedup" || activeModal === "vlookup" ||
+        activeModal === "findReplace"
+          ? sheetId ?? state.activeSheetId
+          : null,
+    })),
+  closeModalIfCurrent: (instance) =>
+    set((state) => state.modalInstance === instance
+      ? { activeModal: null, modalSheetId: null, modalInstance: instance + 1 }
+      : state),
   setHeavyOpPrompt: (heavyOpPrompt) => set({ heavyOpPrompt }),
   setProgress: (progress) =>
     set({
@@ -307,19 +472,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
     }),
 
   pushToast: (kind, message) => {
-    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    set((state) => ({
-      toasts: [...state.toasts.slice(-3), { id, kind, message }],
-    }));
-    window.setTimeout(() => {
-      set((state) => ({
-        toasts: state.toasts.filter((t) => t.id !== id),
-      }));
-    }, kind === "error" ? 6000 : 3500);
+    useToastStore.getState().pushToast(kind, message);
   },
 
-  dismissToast: (id) =>
-    set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+  dismissToast: (id) => {
+    useToastStore.getState().dismissToast(id);
+  },
 
   requestScrollTo: (row, col) =>
     set((state) => ({
