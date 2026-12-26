@@ -311,6 +311,8 @@ export const App: React.FC = () => {
       {settingsOpen && <SettingsPage />}
       {aboutOpen && (
         <ColophonPage
+          className="flex-1"
+          maxWidthClassName="max-w-[1040px]"
           headerRight={
             <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--swiss-ink-muted)] pb-0.5">
               <span className="swiss-kbd">Esc</span>

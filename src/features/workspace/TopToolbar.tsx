@@ -111,6 +111,7 @@ export const TopToolbar: React.FC = () => {
         <BrandLockup
           onClick={toggleAbout}
           active={aboutOpen}
+          ariaLabel="关于 Grid21"
           tooltip={aboutOpen ? "返回工作区" : "关于 Grid21"}
           className="border-r border-[var(--swiss-rule)] shrink-0"
         />

@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { getVersion } from "@tauri-apps/api/app";
 import { Check, Globe, Mail } from "lucide-react";
 import { APP_META } from "../../app.meta";
 import aboutAvatar from "../assets/about-avatar.webp";
 import { copyToClipboard } from "../lib/clipboard";
-import { isTauriRuntime } from "../lib/tauriRuntime";
+import { useAppVersion } from "../lib/useAppVersion";
 import { useToastStore } from "../lib/useToastStore";
 import { PageHeader } from "./PageHeader";
 
 export interface ColophonPageProps {
   /** Optional extra className for the outer container */
   className?: string;
-  /** Optional max-width container class (default: "max-w-[1040px]") */
+  /** Optional max-width container class (default: "max-w-[1120px]") */
   maxWidthClassName?: string;
   /** Optional right-aligned header slot (defaults to `NAME / XX · vX.Y.Z`) */
   headerRight?: ReactNode;
@@ -23,33 +22,20 @@ export interface ColophonPageProps {
 }
 
 /**
- * Standard full-page Swiss Colophon view.
+ * Standard full-page Swiss Frameless Editorial Colophon view.
  * Shares the same `APP_META` source, runtime version lookup, 4px square avatar, and 2-column hairline copy strip.
  */
 export function ColophonPage({
   className = "",
-  maxWidthClassName = "max-w-[1040px]",
+  maxWidthClassName = "max-w-[1120px]",
   headerRight,
   embedded = false,
 }: ColophonPageProps) {
   const pushToast = useToastStore((s) => s.pushToast);
-  const [version, setVersion] = useState(APP_META.version);
+  const version = useAppVersion(APP_META.version);
   const [copiedField, setCopiedField] = useState<"homepage" | "email" | null>(null);
   const timerRef = useRef<number | null>(null);
   const aliveRef = useRef(true);
-
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let alive = true;
-    void getVersion()
-      .then((v) => {
-        if (alive && v) setVersion(v);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -87,7 +73,7 @@ export function ColophonPage({
       className={
         embedded
           ? `w-full ${maxWidthClassName} mx-auto ${className}`
-          : `page-enter w-full ${maxWidthClassName} mx-auto px-8 py-7 pb-14`
+          : `page-enter w-full ${maxWidthClassName} mx-auto px-6 sm:px-8 py-7 pb-14`
       }
     >
       <PageHeader
@@ -193,7 +179,9 @@ export function ColophonPage({
   if (embedded) return content;
 
   return (
-    <div className={`flex-1 min-h-0 overflow-y-auto bg-[var(--swiss-bg)] text-[var(--swiss-ink)] ${className}`}>
+    <div
+      className={`h-full w-full min-h-0 overflow-y-auto bg-[var(--swiss-bg)] text-[var(--swiss-ink)] ${className}`}
+    >
       {content}
     </div>
   );

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 export interface PageHeaderProps {
-  /** Uppercase mono eyebrow text (e.g. "ABOUT · COLOPHON" or "PREFERENCES") */
+  /** Uppercase mono eyebrow text (e.g. "ABOUT · COLOPHON" or "SETTINGS · SYSTEM") */
   eyebrow: string;
   /** Primary page heading */
   title: string;

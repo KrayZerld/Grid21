@@ -1,19 +1,27 @@
-import React, { useEffect, useRef, useState } from "react";
-import { getVersion } from "@tauri-apps/api/app";
-import { ArrowUpRight, Monitor, Moon, RefreshCw, Sun } from "lucide-react";
+import React from "react";
+import { Monitor, Moon, Sun } from "lucide-react";
 import { APP_META } from "../../app.meta";
-import { PageHeader, SwissSwitch, isTauriRuntime, type ThemeMode } from "../../shell";
+import {
+  PageHeader,
+  ReleaseUpdateRow,
+  SwissRadioGroup,
+  SwissSwitch,
+  toUpdateState,
+  useAppVersion,
+  type SwissRadioOption,
+  type ThemeMode,
+} from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 
-const THEME_OPTIONS: Array<{ value: ThemeMode; code: string; label: string; icon: React.ReactNode }> = [
-  { value: "system", code: "SYS", label: "跟随系统", icon: <Monitor className="w-3.5 h-3.5" /> },
-  { value: "light", code: "LIGHT", label: "纸白浅色", icon: <Sun className="w-3.5 h-3.5" /> },
-  { value: "dark", code: "DARK", label: "深炭暗色", icon: <Moon className="w-3.5 h-3.5" /> },
+const THEME_OPTIONS: readonly SwissRadioOption<ThemeMode>[] = [
+  { value: "system", label: "跟随系统", icon: <Monitor className="w-3.5 h-3.5" /> },
+  { value: "light", label: "纸白浅色", icon: <Sun className="w-3.5 h-3.5" /> },
+  { value: "dark", label: "深炭暗色", icon: <Moon className="w-3.5 h-3.5" /> },
 ];
 
-const ROW_HEIGHT_OPTIONS: Array<{ value: 30 | 36; code: string; label: string }> = [
-  { value: 30, code: "30PX", label: "紧凑" },
-  { value: 36, code: "36PX", label: "舒适" },
+const ROW_HEIGHT_OPTIONS: readonly SwissRadioOption<30 | 36>[] = [
+  { value: 30, label: "紧凑 · 30PX" },
+  { value: 36, label: "舒适 · 36PX" },
 ];
 
 export const SettingsPage: React.FC = () => {
@@ -30,22 +38,7 @@ export const SettingsPage: React.FC = () => {
   const checkAppUpdate = useWorkspaceStore((s) => s.checkAppUpdate);
   const openReleaseUrl = useWorkspaceStore((s) => s.openReleaseUrl);
 
-  const [appVersion, setAppVersion] = useState(APP_META.version);
-  const themeBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const rowHeightBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
-
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let alive = true;
-    void getVersion()
-      .then((v) => {
-        if (alive && v) setAppVersion(v);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const appVersion = useAppVersion(APP_META.version);
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--swiss-bg)] text-[var(--swiss-ink)]">
@@ -85,52 +78,12 @@ export const SettingsPage: React.FC = () => {
                 </p>
               </div>
 
-              <div
-                role="radiogroup"
-                aria-label="界面主题"
-                className="inline-flex items-center gap-5 shrink-0"
-              >
-                {THEME_OPTIONS.map((opt, idx) => {
-                  const active = themeMode === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      ref={(el) => {
-                        themeBtnRefs.current[idx] = el;
-                      }}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      tabIndex={active ? 0 : -1}
-                      onClick={() => setThemeMode(opt.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-                          e.preventDefault();
-                          const next = (idx + 1) % THEME_OPTIONS.length;
-                          themeBtnRefs.current[next]?.focus();
-                          setThemeMode(THEME_OPTIONS[next].value);
-                        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-                          e.preventDefault();
-                          const prev = (idx - 1 + THEME_OPTIONS.length) % THEME_OPTIONS.length;
-                          themeBtnRefs.current[prev]?.focus();
-                          setThemeMode(THEME_OPTIONS[prev].value);
-                        }
-                      }}
-                      className={`relative pb-1.5 inline-flex items-center gap-1.5 text-[12px] transition-colors cursor-pointer ${
-                        active
-                          ? "text-[var(--swiss-ink)] font-medium"
-                          : "text-[var(--swiss-ink-muted)] hover:text-[var(--swiss-ink-secondary)]"
-                      }`}
-                    >
-                      {opt.icon}
-                      <span>{opt.label}</span>
-                      {active && (
-                        <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[var(--brand-signal)]" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              <SwissRadioGroup
+                value={themeMode}
+                options={THEME_OPTIONS}
+                onChange={setThemeMode}
+                ariaLabel="界面主题"
+              />
             </div>
           </div>
         </section>
@@ -156,53 +109,13 @@ export const SettingsPage: React.FC = () => {
                 </p>
               </div>
 
-              <div
-                role="radiogroup"
-                aria-label="网格行高"
-                className="inline-flex items-center gap-5 shrink-0"
-              >
-                {ROW_HEIGHT_OPTIONS.map((opt, idx) => {
-                  const active = rowHeight === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      ref={(el) => {
-                        rowHeightBtnRefs.current[idx] = el;
-                      }}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      tabIndex={active ? 0 : -1}
-                      onClick={() => setRowHeight(opt.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-                          e.preventDefault();
-                          const next = (idx + 1) % ROW_HEIGHT_OPTIONS.length;
-                          rowHeightBtnRefs.current[next]?.focus();
-                          setRowHeight(ROW_HEIGHT_OPTIONS[next].value);
-                        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-                          e.preventDefault();
-                          const prev = (idx - 1 + ROW_HEIGHT_OPTIONS.length) % ROW_HEIGHT_OPTIONS.length;
-                          rowHeightBtnRefs.current[prev]?.focus();
-                          setRowHeight(ROW_HEIGHT_OPTIONS[prev].value);
-                        }
-                      }}
-                      className={`relative pb-1.5 font-mono text-[11.5px] tracking-[0.06em] tabular-nums transition-colors cursor-pointer ${
-                        active
-                          ? "text-[var(--swiss-ink)] font-medium"
-                          : "text-[var(--swiss-ink-muted)] hover:text-[var(--swiss-ink-secondary)]"
-                      }`}
-                    >
-                      <span>
-                        {opt.label} · {opt.code}
-                      </span>
-                      {active && (
-                        <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[var(--brand-signal)]" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              <SwissRadioGroup
+                value={rowHeight}
+                options={ROW_HEIGHT_OPTIONS}
+                onChange={setRowHeight}
+                ariaLabel="表格行高密度"
+                mono
+              />
             </div>
 
             {/* NULL Badge */}
@@ -233,51 +146,17 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="divide-y divide-[var(--swiss-rule)] border-t border-b border-[var(--swiss-rule)]">
-            <div className="py-5 flex items-start justify-between gap-4">
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-baseline gap-2.5 flex-wrap font-mono">
-                  <span className="text-[14px] font-medium text-[var(--swiss-ink)] tabular-nums">
-                    v{updateInfo?.currentVersion ?? appVersion}
-                  </span>
-                  {updateInfo?.hasUpdate && (
-                    <span className="text-[11px] text-[var(--swiss-accent)] tabular-nums">
-                      / 发现 v{updateInfo.latestVersion}
-                    </span>
-                  )}
-                </div>
-                <div className="font-mono text-[11px] text-[var(--swiss-ink-muted)] truncate">
-                  {updateCheckError
-                    ? updateCheckError
-                    : updateInfo
-                      ? updateInfo.hasUpdate
-                        ? "GitHub Releases 已有新版本可下载"
-                        : "当前已是最新版本（仅手动检查）"
-                      : "手动检查 KrayZerld/Grid21 最新版本"}
-                </div>
-              </div>
-
-              <div className="shrink-0 flex items-center gap-4 pt-0.5">
-                {updateInfo?.hasUpdate && (
-                  <button
-                    type="button"
-                    onClick={() => void openReleaseUrl(updateInfo.releaseUrl)}
-                    className="inline-flex items-center gap-1 font-mono text-[10.5px] tracking-[0.14em] uppercase text-[var(--swiss-accent)] underline underline-offset-4 cursor-pointer"
-                  >
-                    <span>DOWNLOAD</span>
-                    <ArrowUpRight className="w-3 h-3" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={checkingUpdate}
-                  onClick={() => void checkAppUpdate()}
-                  className="inline-flex items-center gap-1.5 font-mono text-[10.5px] tracking-[0.14em] uppercase text-[var(--swiss-ink-secondary)] hover:text-[var(--swiss-ink)] underline underline-offset-4 decoration-[var(--swiss-rule-strong)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  <RefreshCw className={`w-3 h-3 ${checkingUpdate ? "animate-spin" : ""}`} />
-                  <span>{checkingUpdate ? "CHECKING" : "CHECK"}</span>
-                </button>
-              </div>
-            </div>
+            <ReleaseUpdateRow
+              currentVersion={appVersion}
+              repoLabel="KrayZerld/Grid21"
+              state={toUpdateState({
+                checking: checkingUpdate,
+                info: updateInfo,
+                error: updateCheckError,
+              })}
+              onCheck={() => void checkAppUpdate()}
+              onOpenRelease={(url) => void openReleaseUrl(url)}
+            />
           </div>
         </section>
       </div>
