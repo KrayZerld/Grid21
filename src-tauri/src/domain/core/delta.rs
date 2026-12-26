@@ -20,6 +20,11 @@ pub struct CellChange {
 #[derive(Debug, Clone)]
 pub enum UndoEntry {
     CellBatch(Vec<CellChange>),
+    PasteBatch {
+        original_rows: u64,
+        added: u64,
+        changes: Vec<CellChange>,
+    },
     RenameColumn {
         col_id: String,
         old_name: String,

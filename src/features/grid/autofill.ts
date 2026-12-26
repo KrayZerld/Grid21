@@ -47,7 +47,7 @@ export function requestAutofill(
   const source = hint && hint.sheetId === sheetId && hint.colId === col.colId &&
     hint.row >= srcStart && hint.row <= srcEnd ? hint : null;
   if (source && source.revision !== expectedRevision) {
-    pushToast("info", "工作表已变化，请重新输入公式");
+    pushToast("info", "表已变化，请重新输入公式");
     return;
   }
   const formulaExpr = source?.expr ?? null;
@@ -55,7 +55,7 @@ export function requestAutofill(
     const current = useWorkspaceStore.getState();
     if (current.activeSheetId !== sheetId || current.sheetEpochs[sheetId] !== state.sheetEpochs[sheetId] ||
         (source && current.lastFormulaHint !== source)) {
-      pushToast("info", "工作表已变化，请重新选择填充范围");
+      pushToast("info", "表已变化，请重新选择填充范围");
       return;
     }
     try {

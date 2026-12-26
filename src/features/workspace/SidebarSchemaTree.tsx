@@ -1,48 +1,10 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight, Pin, Search, X } from "lucide-react";
+import { api } from "../../api/tauri";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
-import type { ColumnType, SheetMeta } from "../../types/grid";
-
-function shortTypeTag(t: ColumnType): { label: string; colorVar: string; bgVar: string } {
-  switch (t) {
-    case "BIGINT":
-      return {
-        label: "123",
-        colorVar: "var(--grid-badge-num-fg)",
-        bgVar: "var(--grid-badge-num-bg)",
-      };
-    case "DOUBLE":
-      return {
-        label: "1.2",
-        colorVar: "var(--grid-badge-num-fg)",
-        bgVar: "var(--grid-badge-num-bg)",
-      };
-    case "DATE":
-      return {
-        label: "DATE",
-        colorVar: "var(--grid-badge-date-fg)",
-        bgVar: "var(--grid-badge-date-bg)",
-      };
-    case "TIMESTAMP":
-      return {
-        label: "TIME",
-        colorVar: "var(--grid-badge-date-fg)",
-        bgVar: "var(--grid-badge-date-bg)",
-      };
-    case "BOOLEAN":
-      return {
-        label: "T/F",
-        colorVar: "var(--grid-badge-bool-fg)",
-        bgVar: "var(--grid-badge-bool-bg)",
-      };
-    default:
-      return {
-        label: "Aa",
-        colorVar: "var(--grid-badge-text-fg)",
-        bgVar: "var(--grid-badge-text-bg)",
-      };
-  }
-}
+import { formatError, type SheetMeta } from "../../types/grid";
+import { ColumnTypeBadge } from "../grid/ColumnTypeBadge";
+import { requestCloseSheet } from "./workspaceActions";
 
 export const SidebarSchemaTree: React.FC = () => {
   const sheets = useWorkspaceStore((s) => s.sheets);
@@ -50,14 +12,44 @@ export const SidebarSchemaTree: React.FC = () => {
   const pinnedSheetIds = useWorkspaceStore((s) => s.pinnedSheetIds);
   const setActiveSheetId = useWorkspaceStore((s) => s.setActiveSheetId);
   const togglePinSheet = useWorkspaceStore((s) => s.togglePinSheet);
+  const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
   // 细粒度订阅 focusCol，避免表格方向键上下换行触发整棵字段树重渲染
   const focusCol = useWorkspaceStore((s) => s.selection.focusCol);
   const requestScrollTo = useWorkspaceStore((s) => s.requestScrollTo);
   const sqlDrawerOpen = useWorkspaceStore((s) => s.sqlDrawerOpen);
   const requestSqlInsert = useWorkspaceStore((s) => s.requestSqlInsert);
+  const pushToast = useWorkspaceStore((s) => s.pushToast);
 
   const [colFilter, setColFilter] = useState("");
   const [expandedSheets, setExpandedSheets] = useState<Record<string, boolean>>({});
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
+
+  const toggleExpandNow = (sheetId: string, currentExpanded: boolean) => {
+    setExpandedSheets((prev) => ({
+      ...prev,
+      [sheetId]: !currentExpanded,
+    }));
+  };
+
+  const beginRename = (sheet: SheetMeta) => {
+    setRenamingId(sheet.sheetId);
+    setRenameText(sheet.alias);
+  };
+
+  const commitRename = async () => {
+    if (!renamingId) return;
+    const id = renamingId;
+    const text = renameText.trim();
+    setRenamingId(null);
+    if (!text) return;
+    try {
+      const updated = await api.renameSheet(id, text);
+      upsertSheet(updated);
+    } catch (err) {
+      pushToast("error", formatError(err).message);
+    }
+  };
 
   const normalizedFilter = colFilter.trim().toLowerCase();
 
@@ -84,7 +76,6 @@ export const SidebarSchemaTree: React.FC = () => {
     }
 
     return filtered.map(({ col, idx }) => {
-      const tag = shortTypeTag(col.dataType);
       const isFocusedCol = isActiveSheet && focusCol === idx;
       return (
         <div
@@ -97,16 +88,13 @@ export const SidebarSchemaTree: React.FC = () => {
               requestScrollTo(0, idx);
             }
           }}
-          className="group flex items-center gap-1.5 px-2 py-1 rounded-[4px] cursor-pointer transition-colors hover:bg-[var(--swiss-hover)]"
-          style={
+          className={`group flex items-center gap-1.5 px-2 py-1 rounded-[3px] cursor-pointer transition-colors hover:bg-[var(--swiss-hover)] ${
             isFocusedCol
-              ? {
-                  backgroundColor: "var(--swiss-accent-soft)",
-                  color: "var(--grid-accent-ink)",
-                }
-              : { color: "var(--swiss-ink)" }
-          }
-          title={`${col.name} (${col.dataType}) — 点击定位到该列`}
+              ? "bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)]"
+              : "text-[var(--swiss-ink)]"
+          }`}
+          data-tooltip={`${col.name} (${col.dataType}) — 点击定位到该列`}
+          data-tooltip-side="left"
         >
           <span className="w-5 text-[10px] font-mono tabular-nums text-right shrink-0 opacity-50">
             {String(idx + 1).padStart(2, "0")}
@@ -119,25 +107,14 @@ export const SidebarSchemaTree: React.FC = () => {
                 e.stopPropagation();
                 requestSqlInsert(col.name);
               }}
-              title={`插入列名 "${col.name}" 到 SQL`}
-              className="opacity-0 group-hover:opacity-100 px-1 py-0.5 rounded-[3px] text-[10px] font-mono transition-opacity cursor-pointer shrink-0 hover:brightness-95"
-              style={{
-                backgroundColor: "var(--swiss-accent-fill)",
-                color: "var(--swiss-accent-ink)",
-              }}
+              data-tooltip={`插入列名 "${col.name}" 到 SQL`}
+              data-tooltip-side="left"
+              className="opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 px-1 py-0.5 rounded-[3px] text-[10px] font-mono transition-opacity cursor-pointer shrink-0 hover:brightness-95 bg-[var(--swiss-accent-fill)] text-[var(--swiss-accent-ink)]"
             >
               +SQL
             </button>
           ) : null}
-          <span
-            className="px-1.5 py-[1px] rounded-[3px] text-[10px] font-mono font-medium shrink-0"
-            style={{
-              backgroundColor: tag.bgVar,
-              color: tag.colorVar,
-            }}
-          >
-            {tag.label}
-          </span>
+          <ColumnTypeBadge dataType={col.dataType} />
         </div>
       );
     });
@@ -149,7 +126,7 @@ export const SidebarSchemaTree: React.FC = () => {
         className="h-8 px-2.5 flex items-center justify-between gap-1 border-b shrink-0"
         style={{ borderColor: "var(--swiss-rule)" }}
       >
-        <span className="swiss-mono-label">字段结构</span>
+        <span className="swiss-mono-label">FIELDS</span>
         <span
           className="px-1.5 py-[1px] rounded-[3px] font-mono text-[10px] tabular-nums shrink-0"
           style={{
@@ -193,7 +170,7 @@ export const SidebarSchemaTree: React.FC = () => {
         </div>
       </div>
 
-      {/* 统一展示全部工作表且默认折叠 */}
+      {/* 统一展示全部表且默认折叠 */}
       <div className="flex-1 min-h-0 overflow-y-auto px-1.5 pb-2 space-y-1">
         {sheets.map((s) => {
           const isAct = s.sheetId === activeSheetId;
@@ -213,7 +190,7 @@ export const SidebarSchemaTree: React.FC = () => {
           return (
             <div key={s.sheetId} className="space-y-0.5">
               <div
-                className="group flex items-center gap-1 px-1.5 py-1 rounded-[4px] cursor-pointer hover:bg-[var(--swiss-hover)] transition-colors"
+                className="group flex items-center gap-1 px-1.5 py-1 rounded-[4px] hover:bg-[var(--swiss-hover)] transition-colors"
                 style={{
                   backgroundColor: isAct
                     ? "var(--swiss-bg)"
@@ -223,65 +200,120 @@ export const SidebarSchemaTree: React.FC = () => {
                     ? "inset 0 0 0 1px var(--swiss-rule)"
                     : undefined,
                 }}
-                onClick={() =>
-                  setExpandedSheets((prev) => ({
-                    ...prev,
-                    [s.sheetId]: !expanded,
-                  }))
-                }
               >
-                {expanded ? (
-                  <ChevronDown className="w-3 h-3 opacity-65 shrink-0" />
-                ) : (
-                  <ChevronRight className="w-3 h-3 opacity-65 shrink-0" />
-                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleExpandNow(s.sheetId, expanded);
+                  }}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  aria-expanded={expanded}
+                  aria-label={expanded ? `折叠 ${s.alias} 字段` : `展开 ${s.alias} 字段`}
+                  className="w-4 h-4 flex items-center justify-center rounded-[2px] hover:bg-[var(--swiss-active)] cursor-pointer shrink-0"
+                >
+                  {expanded ? (
+                    <ChevronDown className="w-3 h-3 opacity-65 shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3 h-3 opacity-65 shrink-0" />
+                  )}
+                </button>
                 {isAct && (
                   <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: "var(--swiss-accent)" }}
-                    title="当前活动表"
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--swiss-accent)] shrink-0"
+                    data-tooltip="当前活动表"
+                    data-tooltip-side="left"
                   />
                 )}
-                <span className="flex-1 min-w-0 truncate text-[11.5px] font-semibold">
-                  {s.alias}
-                </span>
-                {sqlDrawerOpen && (
+                {renamingId === s.sheetId ? (
+                  <input
+                    autoFocus
+                    value={renameText}
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setRenameText(e.target.value)}
+                    onBlur={() => void commitRename()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter") void commitRename();
+                      if (e.key === "Escape") setRenamingId(null);
+                    }}
+                    className="swiss-field flex-1 min-w-0 h-5 px-1.5 rounded-[3px] text-[11.5px]"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="flex-1 min-w-0 truncate text-left text-[11.5px] font-semibold cursor-pointer focus-visible:outline-1"
+                    onClick={() => setActiveSheetId(s.sheetId)}
+                    onDoubleClick={() => beginRename(s)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "F2" || e.nativeEvent.isComposing) return;
+                      e.preventDefault();
+                      beginRename(s);
+                    }}
+                    data-tooltip={`${s.alias} — 单击切换，双击重命名`}
+                    data-tooltip-side="left"
+                  >
+                    {s.alias}
+                  </button>
+                )}
+                {sqlDrawerOpen && renamingId !== s.sheetId && (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       requestSqlInsert(s.alias);
                     }}
-                    title={`插入表名 "${s.alias}" 到 SQL`}
-                    className="opacity-0 group-hover:opacity-100 px-1 py-[1px] rounded-[3px] text-[10px] font-mono cursor-pointer shrink-0"
-                    style={{
-                      backgroundColor: "var(--swiss-accent-fill)",
-                      color: "var(--swiss-accent-ink)",
-                    }}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    data-tooltip={`插入表名 "${s.alias}" 到 SQL`}
+                    data-tooltip-side="left"
+                    className="opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 px-1 py-[1px] rounded-[3px] text-[10px] font-mono cursor-pointer shrink-0 bg-[var(--swiss-accent-fill)] text-[var(--swiss-accent-ink)]"
                   >
                     +SQL
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    togglePinSheet(s.sheetId);
-                  }}
-                  aria-label={isPinned ? `取消置顶 ${s.alias}` : `置顶 ${s.alias}`}
-                  title={isPinned ? "取消置顶" : "置顶到第一行"}
-                  className={`w-4.5 h-4.5 rounded-[3px] flex items-center justify-center hover:bg-[var(--swiss-active)] transition-opacity cursor-pointer shrink-0 ${
-                    isPinned
-                      ? "opacity-100"
-                      : "opacity-0 group-hover:opacity-75 hover:opacity-100!"
-                  }`}
-                  style={isPinned ? { color: "var(--swiss-accent)" } : undefined}
-                >
-                  <Pin className={`w-3 h-3 ${isPinned ? "fill-current" : ""}`} />
-                </button>
-                <span className="text-[10px] font-mono tabular-nums opacity-55 shrink-0">
-                  {s.columns.length}
-                </span>
+                {renamingId !== s.sheetId && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePinSheet(s.sheetId);
+                    }}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    aria-label={isPinned ? `取消置顶 ${s.alias}` : `置顶 ${s.alias}`}
+                    data-tooltip={isPinned ? "取消置顶" : "置顶到第一行"}
+                    data-tooltip-side="left"
+                    className={`w-4.5 h-4.5 rounded-[3px] flex items-center justify-center hover:bg-[var(--swiss-active)] transition-opacity cursor-pointer shrink-0 ${
+                      isPinned
+                        ? "opacity-100 text-[var(--swiss-accent)]"
+                        : "opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-75 hover:opacity-100!"
+                    }`}
+                  >
+                    <Pin className={`w-3 h-3 ${isPinned ? "fill-current" : ""}`} />
+                  </button>
+                )}
+                {renamingId !== s.sheetId && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void requestCloseSheet(s.sheetId);
+                    }}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    aria-label={`关闭 ${s.alias}`}
+                    data-tooltip="关闭此表"
+                    data-tooltip-side="left"
+                    className="opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-75 hover:opacity-100! w-4.5 h-4.5 rounded-[3px] flex items-center justify-center hover:bg-[var(--swiss-active)] transition-opacity cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+                {renamingId !== s.sheetId && (
+                  <span className="text-[10px] font-mono tabular-nums opacity-55 shrink-0">
+                    {s.columns.length}
+                  </span>
+                )}
               </div>
               {expanded && (
                 <div className="pl-1 space-y-0.5">{renderColumnsForSheet(s, isAct)}</div>

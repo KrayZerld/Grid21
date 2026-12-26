@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../../api/tauri";
-import { ModalShell } from "../../shell";
+import { ModalShell, SwissSelect } from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError, type ImportSpec } from "../../types/grid";
 import { currentPreview, scheduleReloadPreview, type ReloadPreview } from "./reloadPreview";
@@ -69,39 +69,39 @@ export const ReloadImportModal: React.FC = () => {
     >
       <div className="flex flex-col max-h-[calc(100vh-5rem)]">
         <div inert={loading} className="p-5 space-y-4 overflow-y-auto text-[13px]">
-          <p className="truncate font-medium">工作表 · {sheet.alias}</p>
+          <p className="truncate font-medium">表 · {sheet.alias}</p>
           {spec.format !== "parquet" && (
             <div className="grid grid-cols-4 gap-3">
               {spec.format === "csv" && (
                 <>
-                  <label className="space-y-1.5">
+                  <div className="space-y-1.5">
                     <div className="font-medium opacity-85">字符编码</div>
-                    <select
+                    <SwissSelect
+                      ariaLabel="字符编码"
                       value={spec.encoding}
-                      onChange={(e) => setSpec({ ...spec, encoding: e.target.value })}
-                      className="swiss-field w-full h-8.5 rounded-[3px] px-2.5 text-[13px]"
-                    >
-                      {encodingOptions.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      onChange={(encoding) => setSpec({ ...spec, encoding })}
+                      options={encodingOptions}
+                      disabled={loading}
+                      className="w-full"
+                    />
+                  </div>
 
-                  <label className="space-y-1.5">
+                  <div className="space-y-1.5">
                     <div className="font-medium opacity-85">分隔符</div>
-                    <select
+                    <SwissSelect
+                      ariaLabel="分隔符"
                       value={spec.delimiter}
-                      onChange={(e) => setSpec({ ...spec, delimiter: e.target.value })}
-                      className="swiss-field w-full h-8.5 rounded-[3px] px-2.5 text-[13px]"
-                    >
-                      <option value=",">逗号 (,)</option>
-                      <option value={"\t"}>制表符 (\t)</option>
-                      <option value=";">分号 (;)</option>
-                      <option value="|">竖线 (|)</option>
-                    </select>
-                  </label>
+                      onChange={(delimiter) => setSpec({ ...spec, delimiter })}
+                      options={[
+                        { value: ",", label: "逗号 (,)" },
+                        { value: "\t", label: "制表符 (\\t)" },
+                        { value: ";", label: "分号 (;)" },
+                        { value: "|", label: "竖线 (|)" },
+                      ]}
+                      disabled={loading}
+                      className="w-full"
+                    />
+                  </div>
                 </>
               )}
 
@@ -123,7 +123,7 @@ export const ReloadImportModal: React.FC = () => {
               </label>
 
               <div className="flex flex-col justify-end gap-2 pb-1">
-                <label className="inline-flex items-center gap-2 cursor-pointer">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs">
                   <input
                     type="checkbox"
                     checked={spec.hasHeader}
@@ -132,7 +132,7 @@ export const ReloadImportModal: React.FC = () => {
                   <span>首行作为表头</span>
                 </label>
                 {spec.format === "csv" && (
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs">
                     <input
                       type="checkbox"
                       checked={spec.ignoreErrors}

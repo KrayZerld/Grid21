@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Search } from "lucide-react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { api } from "../../api/tauri";
 import { ModalShell } from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError, type ColumnType, type SheetMeta } from "../../types/grid";
+import { ModalFieldPicker } from "./ModalFieldPicker";
 
 interface IntersectCol {
   name: string;
@@ -97,11 +98,21 @@ export const MergeSheetsModal: React.FC = () => {
     [commonColumns, excludedCols]
   );
 
-  const filteredCommonCols = useMemo(() => {
-    const q = colSearch.trim().toLowerCase();
-    if (!q) return commonColumns;
-    return commonColumns.filter((c) => c.name.toLowerCase().includes(q));
-  }, [commonColumns, colSearch]);
+  const selectedOutputSet = useMemo(() => new Set(selectedOutputCols), [selectedOutputCols]);
+
+  const commonFieldItems = useMemo(
+    () =>
+      commonColumns.map((c) => ({
+        id: c.name,
+        name: c.name,
+        dataType: c.resolvedType,
+        typeSuffix: c.typeUnifiedToVarchar ? "*" : "",
+        typeTitle: c.typeUnifiedToVarchar
+          ? "VARCHAR（各表类型不一致，将自动统一为文本）"
+          : c.resolvedType,
+      })),
+    [commonColumns]
+  );
 
   const toggleSheet = (sheetId: string) => {
     setSelectedIds((prev) => {
@@ -193,15 +204,14 @@ export const MergeSheetsModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setSelectedIds(new Set(orderedSheetIds))}
-                  className="hover:underline cursor-pointer"
-                  style={{ color: "var(--swiss-accent)" }}
+                  className="text-xs opacity-75 hover:opacity-100 hover:underline cursor-pointer"
                 >
                   全选
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedIds(new Set())}
-                  className="opacity-70 hover:opacity-100 cursor-pointer"
+                  className="text-xs opacity-75 hover:opacity-100 hover:underline cursor-pointer"
                 >
                   清空
                 </button>
@@ -262,118 +272,48 @@ export const MergeSheetsModal: React.FC = () => {
           </div>
 
           {/* 2. 输出字段选择（交集列） */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="font-medium opacity-85">
-                输出字段（列名交集：{selectedOutputCols.length} / {commonColumns.length}）
-              </div>
-              <div className="flex items-center gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={selectAllCols}
-                  disabled={commonColumns.length === 0}
-                  className="hover:underline cursor-pointer disabled:opacity-40"
-                  style={{ color: "var(--swiss-accent)" }}
-                >
-                  全选
-                </button>
-                <button
-                  type="button"
-                  onClick={clearAllCols}
-                  disabled={commonColumns.length === 0}
-                  className="opacity-70 hover:opacity-100 cursor-pointer disabled:opacity-40"
-                >
-                  清空
-                </button>
-              </div>
-            </div>
-
-            {selectedSheets.length < 2 ? (
-              <div
-                className="p-4 rounded-[5px] border text-center text-xs opacity-70"
-                style={{
-                  backgroundColor: "var(--swiss-surface-alt)",
-                  borderColor: "var(--swiss-rule)",
-                }}
-              >
-                请至少勾选 2 张表以计算可合并的公共字段
-              </div>
-            ) : commonColumns.length === 0 ? (
-              <div
-                className="p-4 rounded-[5px] border text-center text-xs"
-                style={{
-                  backgroundColor: "var(--swiss-danger-soft)",
-                  borderColor: "var(--swiss-rule)",
-                  color: "var(--swiss-danger-ink)",
-                }}
-              >
-                当前选中的表之间没有共同列名，无法按列名交集合并
-              </div>
-            ) : (
-              <>
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 opacity-55 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    value={colSearch}
-                    onChange={(e) => setColSearch(e.target.value)}
-                    placeholder="搜索公共字段..."
-                    className="swiss-field w-full h-8 rounded-[3px] pl-8 pr-2.5 text-xs"
-                  />
-                </div>
+          <ModalFieldPicker
+            label="输出字段"
+            items={commonFieldItems}
+            selectedIds={selectedOutputSet}
+            search={colSearch}
+            onSearchChange={setColSearch}
+            onToggle={toggleCol}
+            onSelectAll={selectAllCols}
+            onClearAll={clearAllCols}
+            disabled={running}
+            emptyContent={
+              selectedSheets.length < 2 ? (
                 <div
-                  className="max-h-48 overflow-y-auto rounded-[5px] border p-2 grid grid-cols-2 gap-1.5"
+                  className="p-4 rounded-[5px] border text-center text-xs opacity-70"
                   style={{
-                    backgroundColor: "var(--swiss-bg)",
+                    backgroundColor: "var(--swiss-surface-alt)",
                     borderColor: "var(--swiss-rule)",
                   }}
                 >
-                  {filteredCommonCols.length === 0 ? (
-                    <div className="col-span-2 py-4 text-center text-xs opacity-55">
-                      无匹配字段
-                    </div>
-                  ) : (
-                    filteredCommonCols.map((c) => {
-                      const checked = !excludedCols.has(c.name);
-                      return (
-                        <label
-                          key={c.name}
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[4px] border cursor-pointer transition-colors"
-                          style={{
-                            borderColor: checked
-                              ? "var(--swiss-accent)"
-                              : "var(--swiss-rule)",
-                            backgroundColor: checked
-                              ? "var(--swiss-accent-soft)"
-                              : "transparent",
-                            color: checked
-                              ? "var(--grid-accent-ink)"
-                              : "var(--swiss-ink)",
-                          }}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleCol(c.name)}
-                            />
-                            <span className="truncate text-xs font-medium">{c.name}</span>
-                          </div>
-                          <span className="text-[10px] font-mono opacity-70 shrink-0">
-                            {c.typeUnifiedToVarchar ? "VARCHAR*" : c.resolvedType}
-                          </span>
-                        </label>
-                      );
-                    })
-                  )}
+                  请至少勾选 2 张表以计算可合并的公共字段
                 </div>
-                {commonColumns.some((c) => c.typeUnifiedToVarchar) && (
-                  <div className="text-[11px] opacity-65">
-                    * 标注字段在各表类型不一致，合并后将自动统一为文本 (VARCHAR)
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+              ) : commonColumns.length === 0 ? (
+                <div
+                  className="p-4 rounded-[5px] border text-center text-xs"
+                  style={{
+                    backgroundColor: "var(--swiss-danger-soft)",
+                    borderColor: "var(--swiss-rule)",
+                    color: "var(--swiss-danger-ink)",
+                  }}
+                >
+                  当前选中的表之间没有共同列名，无法按列名交集合并
+                </div>
+              ) : undefined
+            }
+            footer={
+              commonColumns.some((c) => c.typeUnifiedToVarchar) ? (
+                <div className="text-[11px] opacity-65">
+                  * 标注字段在各表类型不一致，合并后将自动统一为文本 (VARCHAR)
+                </div>
+              ) : undefined
+            }
+          />
 
           {/* 3. 输出配置 */}
           <div className="grid grid-cols-2 gap-3 items-end">

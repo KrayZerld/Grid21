@@ -493,7 +493,9 @@ where
                 let mut part_idx = 1usize;
 
                 let mut workbook = Workbook::new();
-                let mut worksheet = workbook.add_worksheet_with_constant_memory();
+                let mut worksheet = workbook
+                    .add_worksheet_with_constant_memory()
+                    .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                 worksheet
                     .set_name(format!("Sheet{}", part_idx))
                     .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
@@ -513,13 +515,17 @@ where
 
                             part_idx += 1;
                             workbook = Workbook::new();
-                            worksheet = workbook.add_worksheet_with_constant_memory();
+                            worksheet = workbook
+                                .add_worksheet_with_constant_memory()
+                                .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                             worksheet
                                 .set_name("Sheet1")
                                 .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                         } else {
                             part_idx += 1;
-                            worksheet = workbook.add_worksheet_with_constant_memory();
+                            worksheet = workbook
+                                .add_worksheet_with_constant_memory()
+                                .map_err(|e| GridError::XlsxWrite(e.to_string()))?;
                             worksheet
                                 .set_name(format!("Sheet{}", part_idx))
                                 .map_err(|e| GridError::XlsxWrite(e.to_string()))?;

@@ -9,6 +9,7 @@ export const SidebarSheetList: React.FC = () => {
   const sheets = useWorkspaceStore((s) => s.sheets);
   const activeSheetId = useWorkspaceStore((s) => s.activeSheetId);
   const pinnedSheetIds = useWorkspaceStore((s) => s.pinnedSheetIds);
+  const recentTopSheetIds = useWorkspaceStore((s) => s.recentTopSheetIds);
   const setActiveSheetId = useWorkspaceStore((s) => s.setActiveSheetId);
   const togglePinSheet = useWorkspaceStore((s) => s.togglePinSheet);
   const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
@@ -20,8 +21,8 @@ export const SidebarSheetList: React.FC = () => {
   const [renameText, setRenameText] = useState("");
 
   const visibleSheets = useMemo(
-    () => selectTopSidebarSheets(sheets, pinnedSheetIds, 3),
-    [sheets, pinnedSheetIds]
+    () => selectTopSidebarSheets(sheets, pinnedSheetIds, recentTopSheetIds, activeSheetId, 3),
+    [sheets, pinnedSheetIds, recentTopSheetIds, activeSheetId]
   );
 
   const handleCloseSheet = (e: React.MouseEvent, sheetId: string) => {
@@ -104,9 +105,9 @@ export const SidebarSheetList: React.FC = () => {
               </span>
               {s.isDirty && (
                 <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: "var(--swiss-accent)" }}
-                  title="有未导出的会话变更"
+                  className="w-1.5 h-1.5 rounded-full bg-[var(--swiss-accent)] shrink-0"
+                  data-tooltip="有未导出的会话变更"
+                  data-tooltip-side="left"
                 />
               )}
             </div>
@@ -128,9 +129,9 @@ export const SidebarSheetList: React.FC = () => {
               e.stopPropagation();
               requestSqlInsert(s.alias);
             }}
-            title={`插入表名 "${s.alias}" 到 SQL`}
-            className="opacity-0 group-hover:opacity-100 w-5 h-5 rounded-[3px] flex items-center justify-center hover:bg-[var(--swiss-accent-soft)] transition-opacity cursor-pointer shrink-0"
-            style={{ color: "var(--swiss-accent)" }}
+            data-tooltip={`插入表名 "${s.alias}" 到 SQL`}
+            data-tooltip-side="left"
+            className="opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 w-5 h-5 rounded-[3px] flex items-center justify-center text-[var(--swiss-accent)] hover:bg-[var(--swiss-accent-soft)] transition-opacity cursor-pointer shrink-0"
           >
             <Code2 className="w-3 h-3" />
           </button>
@@ -144,11 +145,13 @@ export const SidebarSheetList: React.FC = () => {
               togglePinSheet(s.sheetId);
             }}
             aria-label={pinned ? `取消置顶 ${s.alias}` : `置顶 ${s.alias}`}
-            title={pinned ? "取消置顶" : "置顶到第一行"}
+            data-tooltip={pinned ? "取消置顶" : "置顶到第一行"}
+            data-tooltip-side="left"
             className={`w-5 h-5 rounded-[3px] flex items-center justify-center hover:bg-[var(--swiss-active)] transition-opacity cursor-pointer shrink-0 ${
-              pinned ? "opacity-100" : "opacity-0 group-hover:opacity-75 hover:opacity-100!"
+              pinned
+                ? "opacity-100 text-[var(--swiss-accent)]"
+                : "opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-75 hover:opacity-100!"
             }`}
-            style={pinned ? { color: "var(--swiss-accent)" } : undefined}
           >
             <Pin className={`w-3 h-3 ${pinned ? "fill-current" : ""}`} />
           </button>
@@ -159,8 +162,9 @@ export const SidebarSheetList: React.FC = () => {
             type="button"
             onClick={(e) => void handleCloseSheet(e, s.sheetId)}
             aria-label={`关闭 ${s.alias}`}
-            title="关闭此表"
-            className="opacity-0 group-hover:opacity-75 hover:opacity-100! w-5 h-5 rounded-[3px] flex items-center justify-center hover:bg-[var(--swiss-active)] transition-opacity cursor-pointer shrink-0"
+            data-tooltip="关闭此表"
+            data-tooltip-side="left"
+            className="opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-75 hover:opacity-100! w-5 h-5 rounded-[3px] flex items-center justify-center hover:bg-[var(--swiss-active)] transition-opacity cursor-pointer shrink-0"
           >
             <X className="w-3 h-3" />
           </button>
@@ -182,12 +186,9 @@ export const SidebarSheetList: React.FC = () => {
       >
         <span className="swiss-mono-label">Sheets</span>
         <span
-          className="px-1.5 py-[1px] rounded-[3px] font-mono text-[10px] tabular-nums shrink-0"
-          style={{
-            backgroundColor: "var(--swiss-hover)",
-            color: "var(--swiss-ink-secondary)",
-          }}
-          title={`当前共打开 ${sheets.length} 张工作表`}
+          className="px-1.5 py-[1px] rounded-[3px] font-mono text-[10px] tabular-nums bg-[var(--swiss-hover)] text-[var(--swiss-ink-secondary)] shrink-0"
+          data-tooltip={`当前共打开 ${sheets.length} 张表`}
+          data-tooltip-side="left"
         >
           {sheets.length}
         </span>

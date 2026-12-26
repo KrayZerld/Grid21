@@ -12,7 +12,7 @@ use crate::domain::core::delta::{flush_sheet_delta, SheetDeltaState};
 use crate::domain::core::error::{GridError, GridResult};
 use crate::domain::core::session::SessionContext;
 use crate::domain::core::types::{
-    quote_ident, sanitize_alias, ColumnMeta, ColumnType, ExportTemplate, SheetMeta, SqlSnippet,
+    quote_ident, sanitize_alias, ColumnMeta, ColumnType, SheetMeta, SqlSnippet,
 };
 
 #[derive(Debug, serde::Serialize)]
@@ -427,7 +427,7 @@ impl WorkspaceManager {
         if let Some(expected) = discard_revision {
             if expected != revision {
                 return Err(GridError::InvalidArgument(
-                    "确认期间工作表已发生变化，已取消关闭，请检查后重试".into(),
+                    "确认期间表已发生变化，已取消关闭，请检查后重试".into(),
                 ));
             }
         } else if meta.is_dirty {
@@ -477,54 +477,6 @@ impl WorkspaceManager {
             return Err(err.into());
         }
         Ok(())
-    }
-
-    fn read_export_templates_unlocked(&self) -> GridResult<Vec<ExportTemplate>> {
-        let path = self.config_dir.join("export_templates.json");
-        if !path.exists() {
-            return Ok(Vec::new());
-        }
-        let raw = fs::read_to_string(path)?;
-        Ok(serde_json::from_str(&raw)?)
-    }
-
-    pub fn load_export_templates(&self) -> GridResult<Vec<ExportTemplate>> {
-        let _guard = self
-            .config_lock
-            .lock()
-            .map_err(|e| GridError::Internal(e.to_string()))?;
-        self.read_export_templates_unlocked()
-    }
-
-    pub fn save_export_template(
-        &self,
-        template: ExportTemplate,
-    ) -> GridResult<Vec<ExportTemplate>> {
-        let _guard = self
-            .config_lock
-            .lock()
-            .map_err(|e| GridError::Internal(e.to_string()))?;
-        let mut list = self.read_export_templates_unlocked()?;
-        if let Some(existing) = list.iter_mut().find(|t| t.id == template.id) {
-            *existing = template;
-        } else {
-            list.push(template);
-        }
-        let path = self.config_dir.join("export_templates.json");
-        Self::atomic_write_json(&path, &serde_json::to_string_pretty(&list)?)?;
-        Ok(list)
-    }
-
-    pub fn delete_export_template(&self, id: &str) -> GridResult<Vec<ExportTemplate>> {
-        let _guard = self
-            .config_lock
-            .lock()
-            .map_err(|e| GridError::Internal(e.to_string()))?;
-        let mut list = self.read_export_templates_unlocked()?;
-        list.retain(|t| t.id != id);
-        let path = self.config_dir.join("export_templates.json");
-        Self::atomic_write_json(&path, &serde_json::to_string_pretty(&list)?)?;
-        Ok(list)
     }
 
     fn read_sql_snippets_unlocked(&self) -> GridResult<Vec<SqlSnippet>> {

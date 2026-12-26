@@ -28,23 +28,15 @@ impl ColumnType {
 
     pub fn from_duckdb_str(raw: &str) -> Self {
         let upper = raw.trim().to_ascii_uppercase();
-        if upper.contains("INT") && !upper.contains("INTERVAL") {
-            ColumnType::BigInt
-        } else if upper.contains("DOUBLE")
-            || upper.contains("FLOAT")
-            || upper.contains("DECIMAL")
-            || upper.contains("NUMERIC")
-            || upper.contains("REAL")
-        {
-            ColumnType::Double
-        } else if upper == "DATE" {
-            ColumnType::Date
-        } else if upper.contains("TIMESTAMP") {
-            ColumnType::Timestamp
-        } else if upper == "BOOLEAN" || upper == "BOOL" {
-            ColumnType::Boolean
-        } else {
-            ColumnType::Varchar
+        match upper.as_str() {
+            "TINYINT" | "SMALLINT" | "INTEGER" | "INT" | "BIGINT" | "UTINYINT" | "USMALLINT"
+            | "UINTEGER" => Self::BigInt,
+            "DOUBLE" | "FLOAT" | "REAL" => Self::Double,
+            "DATE" => Self::Date,
+            "TIMESTAMP" | "TIMESTAMP_S" | "TIMESTAMP_MS" => Self::Timestamp,
+            "BOOLEAN" | "BOOL" => Self::Boolean,
+            // 宽整数、定点数和复合类型按原值转文本，避免溢出或精度损失。
+            _ => Self::Varchar,
         }
     }
 
@@ -277,31 +269,6 @@ pub struct ExportConfig {
     pub xlsx_chunk_rows: u64,
     pub parquet_compression: String, // "snappy" | "zstd"
     pub fields: Vec<ExportFieldConfig>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportTemplateField {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_name: Option<String>,
-    #[serde(flatten)]
-    pub field: ExportFieldConfig,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportTemplate {
-    pub id: String,
-    pub name: String,
-    pub format: String,
-    pub delimiter: String,
-    pub encoding: String,
-    pub quote_all: bool,
-    pub null_repr: String,
-    pub xlsx_split_mode: String,
-    pub xlsx_chunk_rows: u64,
-    pub parquet_compression: String,
-    pub fields: Vec<ExportTemplateField>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

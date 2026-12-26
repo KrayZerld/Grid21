@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ThemeMode } from "../shell";
 import type {
+  ApplyColumnFormulaRequest,
   AutofillRequest,
   AutofillResult,
   CastPreviewResponse,
@@ -8,12 +9,10 @@ import type {
   CellEditResult,
   ClearRangeResult,
   ColumnType,
-  DedupPreviewResult,
   DedupRequest,
   DedupResult,
   ExportConfig,
   ExportResult,
-  ExportTemplate,
   FilterSpec,
   FindMatch,
   ImportSpec,
@@ -47,11 +46,21 @@ export interface AppConfig {
   showNullBadge: boolean;
 }
 
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  publishedAt: string | null;
+}
+
 export const api = {
   getAppConfig: () => invoke<AppConfig>("get_app_config"),
   setTheme: (theme: ThemeMode) => invoke<AppConfig>("set_theme", { theme }),
   updateAppPreferences: (prefs: { rowHeight?: 30 | 36; showNullBadge?: boolean }) =>
     invoke<AppConfig>("update_app_preferences", prefs),
+  checkAppUpdate: () => invoke<AppUpdateInfo>("check_app_update"),
+  openReleaseUrl: (url: string) => invoke<void>("open_release_url", { url }),
 
   listSheets: () => invoke<SheetMeta[]>("list_sheets"),
   hasUnsavedChanges: () => invoke<boolean>("has_unsaved_changes"),
@@ -187,8 +196,8 @@ export const api = {
       nullifyInvalid,
     }),
 
-  deleteRows: (sheetId: string, startRow: number, endRow: number) =>
-    invoke<SheetMeta>("delete_rows", { sheetId, startRow, endRow }),
+  deleteRows: (sheetId: string, startRow: number, endRow: number, expectedRevision: number) =>
+    invoke<SheetMeta>("delete_rows", { sheetId, startRow, endRow, expectedRevision }),
   pasteTsv: (sheetId: string, startRow: number, startCol: number, tsv: string, expectedRevision: number, confirmed = false) =>
     invoke<SheetMeta>("paste_tsv", { sheetId, startRow, startCol, tsv, expectedRevision, confirmed }),
 
@@ -225,22 +234,16 @@ export const api = {
     invoke<JoinResult>("run_vlookup_join", { request }),
   runMergeSheets: (request: MergeRequest) =>
     invoke<MergeResult>("run_merge_sheets", { request }),
-  previewDedup: (sheetId: string, keyColIds: string[]) =>
-    invoke<DedupPreviewResult>("preview_dedup", { sheetId, keyColIds }),
   runDedup: (request: DedupRequest) => invoke<DedupResult>("run_dedup", { request }),
   runAutofill: (request: AutofillRequest) =>
     invoke<AutofillResult>("run_autofill", { request }),
+  applyColumnFormula: (request: ApplyColumnFormulaRequest) =>
+    invoke<AutofillResult>("apply_column_formula", { request }),
   runExport: (config: ExportConfig) => invoke<ExportResult>("run_export", { config }),
 
   executeSqlQuery: (sql: string, resultName?: string) =>
     invoke<SqlQueryResult>("execute_sql_query", { sql, resultName }),
   cancelSqlQuery: () => invoke<boolean>("cancel_sql_query"),
-
-  loadExportTemplates: () => invoke<ExportTemplate[]>("load_export_templates"),
-  saveExportTemplate: (template: ExportTemplate) =>
-    invoke<ExportTemplate[]>("save_export_template", { template }),
-  deleteExportTemplate: (id: string) =>
-    invoke<ExportTemplate[]>("delete_export_template", { id }),
 
   loadSqlSnippets: () => invoke<SqlSnippet[]>("load_sql_snippets"),
   saveSqlSnippet: (snippet: SqlSnippet) =>

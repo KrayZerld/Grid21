@@ -1,8 +1,8 @@
 export { BrandLockup, type BrandLockupProps } from "./components/BrandLockup";
 export {
-  ColophonModal,
-  type ColophonModalProps,
-} from "./components/ColophonModal";
+  ColophonPage,
+  type ColophonPageProps,
+} from "./components/ColophonPage";
 export {
   CommandPalette,
   filterCommandItems,
@@ -12,6 +12,13 @@ export {
   type GroupedCommandEntry,
 } from "./components/CommandPalette";
 export { ModalShell, type ModalShellProps } from "./components/ModalShell";
+export { PageHeader, type PageHeaderProps } from "./components/PageHeader";
+export {
+  SwissSelect,
+  type SwissSelectOption,
+  type SwissSelectProps,
+} from "./components/SwissSelect";
+export { SwissSwitch, type SwissSwitchProps } from "./components/SwissSwitch";
 export {
   ThemeToggleButton,
   type ThemeToggleButtonProps,

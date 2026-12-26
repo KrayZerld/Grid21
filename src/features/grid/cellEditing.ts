@@ -1,6 +1,11 @@
 import { api } from "../../api/tauri";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError, type GridSelection, type SheetMeta } from "../../types/grid";
+import { extractActiveViewAction } from "../workspace/workspaceActions";
+
+export function isFormulaInput(value: string): boolean {
+  return value.trim().startsWith("=");
+}
 
 export async function pasteClipboard(sheet: SheetMeta): Promise<boolean> {
   const initial = useWorkspaceStore.getState();
@@ -17,7 +22,7 @@ export async function pasteClipboard(sheet: SheetMeta): Promise<boolean> {
     }
     const empty = await api.getViewport(sheetId, 0, 0, 0, 0);
     if (empty.totalVisibleRows !== 0) {
-      initial.pushToast("info", "工作表已变化，请重新粘贴");
+      initial.pushToast("info", "表已变化，请重新粘贴");
       return false;
     }
     revision = empty.revision;
@@ -33,7 +38,7 @@ export async function pasteClipboard(sheet: SheetMeta): Promise<boolean> {
     const current = useWorkspaceStore.getState();
     if (current.activeSheetId === sheetId && current.selection === selection &&
         current.sheetEpochs[sheetId] === initial.sheetEpochs[sheetId]) return true;
-    current.pushToast("info", "工作表或选区已变化，请重新粘贴");
+    current.pushToast("info", "表或选区已变化，请重新粘贴");
     return false;
   };
   const apply = (updated: SheetMeta) => {
@@ -89,13 +94,66 @@ export function beginCellDraft(
 export async function commitCellDraft(
   draft: CellDraft,
   selection: GridSelection,
-  move: "down" | "right" | "none"
+  move: "down" | "right" | "none",
+  options?: { explicitSubmit?: boolean }
 ) {
   const { sheetId, row, col, colId, value, original } = draft;
   const initial = useWorkspaceStore.getState();
   const sheet = initial.sheets.find((s) => s.sheetId === sheetId);
-  if (!sheet || sheet.columns[col]?.colId !== colId || initial.activeSheetId !== sheetId) return;
+  const colMeta = sheet?.columns[col];
+  if (!sheet || !colMeta || colMeta.colId !== colId || initial.activeSheetId !== sheetId) return;
+
   if (value !== (original ?? "")) {
+    if (isFormulaInput(value)) {
+      // 以 '=' 开头的列公式仅在显式按 Enter 时提交，避免失焦误触整列覆写
+      if (!options?.explicitSubmit) return;
+      const trimmed = value.trim();
+      if (trimmed.length <= 1) return;
+
+      if (sheet.hasActiveView) {
+        initial.setHeavyOpPrompt({
+          title: "当前处于筛选或排序视图",
+          description:
+            "列级公式整列计算会改写物理表所有行，请先清除筛选/排序视图，或将当前视图提取为新表后再执行。",
+          confirmLabel: "清除视图并重试",
+          isActiveViewBlock: true,
+          onConfirm: async () => {
+            const updated = await api.clearView(sheetId);
+            const current = useWorkspaceStore.getState();
+            if (!current.sheets.some((s) => s.sheetId === sheetId)) return;
+            current.upsertSheet(updated);
+            if (current.activeSheetId === sheetId) {
+              current.setSelection({ anchorRow: 0, anchorCol: col, focusRow: 0, focusCol: col });
+              current.pushToast("info", "已清除筛选和排序，请重新输入公式");
+            }
+          },
+          onExtractNewSheet: () => extractActiveViewAction(sheetId),
+        });
+        return;
+      }
+
+      const res = await api.applyColumnFormula({
+        sheetId,
+        expectedRevision: draft.revision,
+        colId,
+        formulaExpr: trimmed,
+      });
+      const state = useWorkspaceStore.getState();
+      const current = state.sheets.find((s) => s.sheetId === sheetId);
+      if (!current) return;
+      if (state.sheetEpochs[sheetId] !== initial.sheetEpochs[sheetId]) {
+        state.bumpGridVersion();
+        return;
+      }
+      state.upsertSheet(res.sheet);
+      state.setLastFormulaHint(null);
+      state.pushToast(
+        "success",
+        `已对列「${colMeta.name}」计算 ${res.filledRows.toLocaleString()} 行（耗时 ${res.elapsedMs.toFixed(1)} ms）`
+      );
+      return;
+    }
+
     const res = await api.editCells(sheetId, [
       { viewRow: row, colId, value: value === "" ? null : value },
     ], draft.revision);

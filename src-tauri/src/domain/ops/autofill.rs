@@ -33,6 +33,15 @@ pub struct AutofillRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ApplyColumnFormulaRequest {
+    pub expected_revision: u64,
+    pub sheet_id: String,
+    pub col_id: String,
+    pub formula_expr: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AutofillResult {
     pub sheet: SheetMeta,
     pub filled_rows: u64,
@@ -44,7 +53,7 @@ pub struct AutofillResult {
 #[derive(Debug, Clone)]
 enum FillPattern {
     Formula(String),
-    CopyCycle(Vec<Option<String>>),
+    CopyCycle,
     NumericInt {
         base: i64,
         step: i64,
@@ -89,7 +98,12 @@ fn parse_prefix_number(s: &str) -> Option<(String, i64, usize, String)> {
 }
 
 fn count_decimals(s: &str) -> usize {
-    s.split('.').nth(1).map(|d| d.len()).unwrap_or(0)
+    let (mantissa, exponent) = s
+        .trim()
+        .split_once(['e', 'E'])
+        .map_or((s.trim(), 0), |(m, e)| (m, e.parse::<i32>().unwrap_or(0)));
+    let fraction = mantissa.split_once('.').map_or(0, |(_, d)| d.len());
+    fraction.saturating_add_signed(-(exponent as isize))
 }
 
 fn detect_pattern(
@@ -107,7 +121,7 @@ fn detect_pattern(
     }
 
     if samples.is_empty() {
-        return Ok((FillPattern::CopyCycle(vec![None]), "空值填充".into()));
+        return Ok((FillPattern::CopyCycle, "空值填充".into()));
     }
 
     if samples.len() == 1 {
@@ -116,7 +130,7 @@ fn detect_pattern(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         else {
-            return Ok((FillPattern::CopyCycle(samples.to_vec()), "复制空值".into()));
+            return Ok((FillPattern::CopyCycle, "复制空值".into()));
         };
         if force_increment {
             if let Ok(v) = s.parse::<i64>() {
@@ -147,10 +161,7 @@ fn detect_pattern(
                 ));
             }
         }
-        return Ok((
-            FillPattern::CopyCycle(samples.to_vec()),
-            format!("向下复制 \"{}\"", s),
-        ));
+        return Ok((FillPattern::CopyCycle, format!("向下复制 \"{}\"", s)));
     }
 
     // 多格源区域规律识别：等差整数 -> 等差浮点 -> 日期序列 -> 前缀+数字 -> 循环复制
@@ -201,9 +212,9 @@ fn detect_pattern(
                             FillPattern::NumericFloat {
                                 base: floats[0],
                                 step,
-                                decimals: decimals.min(12),
+                                decimals: decimals.min(324),
                             },
-                            format!("等差小数 (步长 {:+.*})", decimals.min(12), step),
+                            format!("等差小数 (步长 {:+.*})", decimals.min(324), step),
                         ));
                     }
                 }
@@ -293,10 +304,7 @@ fn detect_pattern(
         }
     }
 
-    Ok((
-        FillPattern::CopyCycle(samples.to_vec()),
-        "序列循环复制".into(),
-    ))
+    Ok((FillPattern::CopyCycle, "序列循环复制".into()))
 }
 
 fn add_months(base: NaiveDate, months: i32) -> Option<NaiveDate> {
@@ -316,17 +324,19 @@ fn add_months(base: NaiveDate, months: i32) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(year, month, base.day().min(max_day))
 }
 
-fn eval_pattern_in_rust(pattern: &FillPattern, offset: u64) -> GridResult<Option<String>> {
+fn eval_pattern_in_rust(
+    pattern: &FillPattern,
+    offset: u64,
+    cycle: &[Option<String>],
+) -> GridResult<Option<String>> {
     let offset_i64 = i64::try_from(offset)
         .map_err(|_| GridError::InvalidArgument("填充偏移超出整数范围".into()))?;
     match pattern {
-        FillPattern::CopyCycle(vals) => {
-            if vals.is_empty() {
-                Ok(None)
-            } else {
-                let idx = (offset as usize) % vals.len();
-                Ok(vals[idx].clone())
+        FillPattern::CopyCycle => {
+            if cycle.is_empty() {
+                return Err(GridError::Internal("自动填充源区域为空".into()));
             }
+            Ok(cycle[(offset % cycle.len() as u64) as usize].clone())
         }
         FillPattern::NumericInt { base, step } => {
             let delta = offset_i64
@@ -462,29 +472,7 @@ fn pattern_to_duckdb_expr(
                 step_months
             )
         }
-        FillPattern::CopyCycle(vals) => {
-            if vals.len() <= 1 {
-                match vals.first().and_then(|v| v.as_deref()) {
-                    Some(s) => quote_str(s),
-                    None => "NULL".to_string(),
-                }
-            } else {
-                let mut cases = String::from("CASE ((__rid - ");
-                cases.push_str(&src_start_rid.to_string());
-                cases.push_str(") % ");
-                cases.push_str(&vals.len().to_string());
-                cases.push(')');
-                for (i, v) in vals.iter().enumerate() {
-                    let lit = match v.as_deref() {
-                        Some(s) => quote_str(s),
-                        None => "NULL".to_string(),
-                    };
-                    cases.push_str(&format!(" WHEN {} THEN {}", i, lit));
-                }
-                cases.push_str(" END");
-                cases
-            }
-        }
+        FillPattern::CopyCycle => "__cycle_value".to_owned(),
     };
 
     format!("CAST(({}) AS {})", raw_expr, target_type.to_duckdb_sql())
@@ -535,7 +523,7 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
     }
 
     let phys = WorkspaceManager::phys_table_name(&req.sheet_id);
-    // 单条 SQL 批量读取源样本（限制最多读取 1,000 行样本，防止巨型选区 OOM 或撑爆 CopyCycle CASE SQL）
+    // 最多读取 1,000 行用于模式识别，循环周期始终由源区边界决定。
     let sample_end = src_end.min(src_start.saturating_add(MAX_PATTERN_SAMPLES - 1));
     let samples: Vec<Option<String>> = {
         let inner_ref = &mut *inner;
@@ -564,7 +552,25 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
     let is_formula = matches!(pattern, FillPattern::Formula(_));
     let use_sql = filled_rows > DELTA_AUTOFILL_THRESHOLD || is_formula;
 
+    let cycle_len = src_end - src_start + 1;
     if !use_sql {
+        // 目标紧接源区，只需读取最多一个周期且不超过目标长度。
+        let cycle = if matches!(pattern, FillPattern::CopyCycle) && cycle_len > MAX_PATTERN_SAMPLES
+        {
+            read_current_col_range(
+                &inner.conn,
+                &phys,
+                &inner.deltas[&req.sheet_id],
+                &col.col_id,
+                src_start,
+                src_start + filled_rows.min(cycle_len) - 1,
+            )?
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect()
+        } else {
+            samples
+        };
         // Phase A：单条批量查旧值 + 全量校验新值（绝不边校验边污染 delta.pending）
         let existing_rows = {
             let inner_ref = &mut *inner;
@@ -586,8 +592,12 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
 
         let mut changes = Vec::with_capacity(filled_rows as usize);
         for (rid, old_val) in existing_rows {
-            let offset = rid - src_start;
-            let raw_val = eval_pattern_in_rust(&pattern, offset)?;
+            let offset = if matches!(pattern, FillPattern::CopyCycle) {
+                rid - fill_start
+            } else {
+                rid - src_start
+            };
+            let raw_val = eval_pattern_in_rust(&pattern, offset, &cycle)?;
             let validated = col.data_type.validate_input(&raw_val)?;
             changes.push(CellChange {
                 orig_rid: rid,
@@ -640,8 +650,21 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
             &Uuid::new_v4().simple().to_string()[..10]
         );
         let mut stage_guard = TempTableGuard::new(&work_conn, stage_tbl);
+        let join = if matches!(pattern, FillPattern::CopyCycle) {
+            format!(
+                " LEFT JOIN (
+                    SELECT __rid AS __cycle_id, {} AS __cycle_value FROM {}
+                    WHERE __rid BETWEEN {src_start} AND {src_end}
+                 ) src ON src.__cycle_id = CASE WHEN __rid BETWEEN {fill_start} AND {fill_end}
+                     THEN {src_start} + ((__rid - {fill_start}) % {cycle_len}) END",
+                quote_ident(&col.col_id),
+                quote_ident(&phys)
+            )
+        } else {
+            String::new()
+        };
         let build_sql = format!(
-            "CREATE TABLE {stage} AS SELECT {cols} FROM {phys};",
+            "CREATE TABLE {stage} AS SELECT {cols} FROM {phys}{join};",
             stage = quote_ident(stage_guard.name()),
             cols = select_cols.join(", "),
             phys = quote_ident(&phys)
@@ -730,4 +753,287 @@ pub fn run_autofill(ws: &WorkspaceManager, req: AutofillRequest) -> GridResult<A
         used_vectorized_sql: use_sql,
         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
     })
+}
+
+/// 整列公式一步向量化计算（无论光标在哪一行，直接覆写目标列第 0 行至末尾）
+pub fn apply_column_formula(
+    ws: &WorkspaceManager,
+    req: ApplyColumnFormulaRequest,
+) -> GridResult<AutofillResult> {
+    let t0 = std::time::Instant::now();
+    let trimmed = req.formula_expr.trim();
+    if !trimmed.starts_with('=') || trimmed.len() <= 1 {
+        return Err(GridError::InvalidArgument(
+            "列级公式必须以 '=' 开头且不能为空".into(),
+        ));
+    }
+
+    let (meta, col, phys, src_rev, work_conn, expr_sql) = {
+        let mut inner = ws
+            .inner
+            .lock()
+            .map_err(|e| GridError::Internal(e.to_string()))?;
+
+        inner.verify_revision(&req.sheet_id, req.expected_revision)?;
+        let meta = inner
+            .sheets
+            .iter()
+            .find(|s| s.sheet_id == req.sheet_id)
+            .cloned()
+            .ok_or_else(|| GridError::SheetNotFound(req.sheet_id.clone()))?;
+        WorkspaceManager::ensure_no_active_view(&meta, "列级公式整列计算")?;
+
+        if meta.total_rows == 0 {
+            return Err(GridError::InvalidArgument("当前表没有任何数据行".into()));
+        }
+
+        let col = meta
+            .columns
+            .iter()
+            .find(|c| c.col_id == req.col_id)
+            .cloned()
+            .ok_or_else(|| GridError::ColumnNotFound(req.col_id.clone()))?;
+
+        let sql_body = translate_column_formula(trimmed, &meta.columns)?;
+        WorkspaceManager::flush_sheet_inner(&mut inner, &req.sheet_id)?;
+        let src_rev = inner.sheet_revision(&req.sheet_id);
+        let work_conn = inner.conn.try_clone()?;
+        let phys = WorkspaceManager::phys_table_name(&req.sheet_id);
+        (meta, col, phys, src_rev, work_conn, sql_body)
+    };
+
+    let cast_expr = format!("CAST(({}) AS {})", expr_sql, col.data_type.to_duckdb_sql());
+    let mut select_cols = Vec::with_capacity(meta.columns.len() + 1);
+    select_cols.push("__rid".to_string());
+    for c in &meta.columns {
+        let cid = quote_ident(&c.col_id);
+        if c.col_id == col.col_id {
+            select_cols.push(format!("{expr} AS {cid}", expr = cast_expr, cid = cid));
+        } else {
+            select_cols.push(cid);
+        }
+    }
+
+    let stage_tbl = format!(
+        "__g21_fmstage_{}",
+        &Uuid::new_v4().simple().to_string()[..10]
+    );
+    let mut stage_guard = TempTableGuard::new(&work_conn, stage_tbl);
+    let build_sql = format!(
+        "CREATE TABLE {stage} AS SELECT {cols} FROM {phys};",
+        stage = quote_ident(stage_guard.name()),
+        cols = select_cols.join(", "),
+        phys = quote_ident(&phys)
+    );
+    if let Err(e) = work_conn.execute_batch(&build_sql) {
+        let err_msg = e.to_string();
+        let lower = err_msg.to_ascii_lowercase();
+        if lower.contains("conversion")
+            || lower.contains("cast")
+            || lower.contains("out of range")
+            || lower.contains("binder")
+        {
+            return Err(GridError::TypeValidation(format!(
+                "列级公式求值失败（请检查引用列与目标列类型是否匹配）: {}",
+                err_msg
+            )));
+        }
+        return Err(GridError::DuckDb(e));
+    }
+
+    let mut inner = ws
+        .inner
+        .lock()
+        .map_err(|e| GridError::Internal(e.to_string()))?;
+    inner.verify_revision(&req.sheet_id, src_rev)?;
+    let idx = inner
+        .sheets
+        .iter()
+        .position(|s| s.sheet_id == req.sheet_id)
+        .ok_or_else(|| GridError::SheetNotFound(req.sheet_id.clone()))?;
+    let current_alias = inner.sheets[idx].alias.clone();
+
+    let mut candidate = inner.sheets[idx].clone();
+    candidate.is_dirty = true;
+    candidate.can_undo = false;
+    candidate.can_redo = false;
+
+    let tx_res: GridResult<()> = (|| {
+        inner.conn.execute_batch("BEGIN TRANSACTION;")?;
+        inner.conn.execute_batch(&format!(
+            "DROP VIEW IF EXISTS {alias};
+             DROP TABLE {phys};
+             ALTER TABLE {stage} RENAME TO {phys};",
+            alias = quote_ident(&current_alias),
+            phys = quote_ident(&phys),
+            stage = quote_ident(stage_guard.name())
+        ))?;
+        WorkspaceManager::sync_sheet_view(&inner.conn, &candidate)?;
+        inner.conn.execute_batch("COMMIT;")?;
+        Ok(())
+    })();
+    if let Err(err) = tx_res {
+        let _ = inner.conn.execute_batch("ROLLBACK;");
+        return Err(err);
+    }
+
+    stage_guard.disarm();
+    inner.sheets[idx] = candidate.clone();
+    if let Some(d) = inner.deltas.get_mut(&req.sheet_id) {
+        d.pending.clear();
+        d.clear_history();
+    }
+    inner.bump_revision(&req.sheet_id);
+    WorkspaceManager::sync_undo_flags(&mut inner, &req.sheet_id);
+
+    Ok(AutofillResult {
+        sheet: candidate,
+        filled_rows: meta.total_rows,
+        pattern_desc: format!("列级公式 {}", trimmed),
+        used_vectorized_sql: true,
+        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
+#[cfg(test)]
+mod formula_column_tests {
+    use super::*;
+    use crate::domain::ops::structure::{self, CellEditInput};
+    use crate::domain::ops::view;
+
+    fn test_workspace() -> (tempfile::TempDir, WorkspaceManager) {
+        let dir = tempfile::tempdir().unwrap();
+        let session =
+            crate::domain::core::session::SessionContext::create_in_root(dir.path()).unwrap();
+        let ws = WorkspaceManager::new_with_paths(session, dir.path().join("config")).unwrap();
+        (dir, ws)
+    }
+
+    #[test]
+    fn scientific_scale() {
+        assert_eq!(count_decimals("1e-3"), 3);
+        assert_eq!(count_decimals("1.2E-3"), 4);
+        assert_eq!(count_decimals("1.20e+5"), 0);
+    }
+
+    #[test]
+    fn apply_column_formula_fills_entire_column_atomically() {
+        let (_dir, ws) = test_workspace();
+        let sheet = ws
+            .create_blank_sheet(Some("calc"), Some(4), Some(3))
+            .expect("create blank sheet");
+        let c0 = sheet.columns[0].col_id.clone();
+        let c1 = sheet.columns[1].col_id.clone();
+        let c2 = sheet.columns[2].col_id.clone();
+
+        let sheet = structure::rename_column(&ws, &sheet.sheet_id, &c0, "单价").unwrap();
+        let sheet = structure::rename_column(&ws, &sheet.sheet_id, &c1, "数量").unwrap();
+        let sheet = structure::rename_column(&ws, &sheet.sheet_id, &c2, "小计").unwrap();
+
+        let vp = view::get_viewport(&ws, &sheet.sheet_id, 0, 4, 0, 3).unwrap();
+        let edits = vec![
+            CellEditInput {
+                view_row: 0,
+                col_id: c0.clone(),
+                value: Some("10".into()),
+            },
+            CellEditInput {
+                view_row: 1,
+                col_id: c0.clone(),
+                value: Some("20".into()),
+            },
+            CellEditInput {
+                view_row: 2,
+                col_id: c0.clone(),
+                value: Some("30".into()),
+            },
+            CellEditInput {
+                view_row: 3,
+                col_id: c0.clone(),
+                value: Some("40".into()),
+            },
+            CellEditInput {
+                view_row: 0,
+                col_id: c1.clone(),
+                value: Some("2".into()),
+            },
+            CellEditInput {
+                view_row: 1,
+                col_id: c1.clone(),
+                value: Some("3".into()),
+            },
+            CellEditInput {
+                view_row: 2,
+                col_id: c1.clone(),
+                value: Some("4".into()),
+            },
+            CellEditInput {
+                view_row: 3,
+                col_id: c1.clone(),
+                value: Some("5".into()),
+            },
+        ];
+        structure::edit_cells(&ws, &sheet.sheet_id, vp.revision, edits).unwrap();
+        structure::cast_column_apply(&ws, &sheet.sheet_id, &c0, ColumnType::Double, false).unwrap();
+        structure::cast_column_apply(&ws, &sheet.sheet_id, &c1, ColumnType::BigInt, false).unwrap();
+        structure::cast_column_apply(&ws, &sheet.sheet_id, &c2, ColumnType::Double, false).unwrap();
+
+        let vp2 = view::get_viewport(&ws, &sheet.sheet_id, 0, 4, 0, 3).unwrap();
+        let res = apply_column_formula(
+            &ws,
+            ApplyColumnFormulaRequest {
+                expected_revision: vp2.revision,
+                sheet_id: sheet.sheet_id.clone(),
+                col_id: c2.clone(),
+                formula_expr: "=[单价] * [数量]".into(),
+            },
+        )
+        .expect("apply column formula");
+
+        assert_eq!(res.filled_rows, 4);
+        assert!(res.used_vectorized_sql);
+
+        let vp3 = view::get_viewport(&ws, &sheet.sheet_id, 0, 4, 2, 1).unwrap();
+        let vals: Vec<Option<String>> = vp3.cells.into_iter().map(|r| r[0].clone()).collect();
+        assert_eq!(
+            vals,
+            vec![
+                Some("20.0".into()),
+                Some("60.0".into()),
+                Some("120.0".into()),
+                Some("200.0".into()),
+            ]
+        );
+        ws.shutdown_cleanup();
+    }
+
+    #[test]
+    fn apply_column_formula_rejects_active_view() {
+        let (_dir, ws) = test_workspace();
+        let sheet = ws
+            .create_blank_sheet(Some("filtered"), Some(3), Some(2))
+            .expect("create sheet");
+        let c0 = sheet.columns[0].col_id.clone();
+        let c1 = sheet.columns[1].col_id.clone();
+        let sort = vec![crate::domain::core::types::SortSpec {
+            col_id: c0.clone(),
+            direction: "ASC".into(),
+        }];
+        view::apply_sort_filter(&ws, &sheet.sheet_id, sort, vec![]).unwrap();
+        let vp = view::get_viewport(&ws, &sheet.sheet_id, 0, 3, 0, 2).unwrap();
+
+        let err = apply_column_formula(
+            &ws,
+            ApplyColumnFormulaRequest {
+                expected_revision: vp.revision,
+                sheet_id: sheet.sheet_id.clone(),
+                col_id: c1,
+                formula_expr: "='ok'".into(),
+            },
+        )
+        .expect_err("must reject active view");
+
+        assert!(err.to_string().contains("筛选") || err.to_string().contains("排序"));
+        ws.shutdown_cleanup();
+    }
 }

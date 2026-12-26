@@ -1,11 +1,9 @@
 import React, { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ArrowUpRight, FolderOpen, Plus } from "lucide-react";
 import { api } from "./api/tauri";
-import { APP_META } from "./app.meta";
 import {
-  ColophonModal,
+  ColophonPage,
   CommandPalette,
   ModalShell,
   ToastViewport,
@@ -17,6 +15,7 @@ import {
 import { pasteClipboard } from "./features/grid/cellEditing";
 import { CanvasGrid } from "./features/grid/CanvasGrid";
 import { BottomBar } from "./features/workspace/BottomBar";
+import { EmptyWorkbenchStage } from "./features/workspace/EmptyWorkbenchStage";
 import { FormulaPreviewBar } from "./features/workspace/FormulaPreviewBar";
 import { SettingsPage } from "./features/workspace/SettingsPage";
 import { TopToolbar } from "./features/workspace/TopToolbar";
@@ -26,11 +25,12 @@ import { ConfirmHeavyOpModal } from "./features/modals/ConfirmHeavyOpModal";
 import { DedupModal } from "./features/modals/DedupModal";
 import { ExportModal } from "./features/modals/ExportModal";
 import { FindReplaceModal } from "./features/modals/FindReplaceModal";
+import { GotoCoordModal } from "./features/modals/GotoCoordModal";
 import { MergeSheetsModal } from "./features/modals/MergeSheetsModal";
 import { ReloadImportModal } from "./features/modals/ReloadImportModal";
 import { VlookupModal } from "./features/modals/VlookupModal";
 import { SqlConsoleDrawer } from "./features/sql/SqlConsoleDrawer";
-import { useWorkspaceStore } from "./store/useWorkspaceStore";
+import { dirtySheetsForExport, openFirstDirtyExport, useWorkspaceStore } from "./store/useWorkspaceStore";
 import { formatError, type ProgressPayload } from "./types/grid";
 import { importFilesWithFeedback } from "./features/workspace/importFiles";
 import { createBlankSheetAction, openLocalFilesDialog } from "./features/workspace/workspaceActions";
@@ -70,10 +70,13 @@ export const App: React.FC = () => {
   const activeSheet = useWorkspaceStore(
     (s) => s.sheets.find((item) => item.sheetId === s.activeSheetId) ?? null
   );
+  const dirtySheets = dirtySheetsForExport(useWorkspaceStore((s) => s.sheets));
   const activeModal = useWorkspaceStore((s) => s.activeModal);
   const modalInstance = useWorkspaceStore((s) => s.modalInstance);
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
+  const aboutOpen = useWorkspaceStore((s) => s.aboutOpen);
+  const setAboutOpen = useWorkspaceStore((s) => s.setAboutOpen);
   const themeMode = useWorkspaceStore((s) => s.themeMode);
   const commandPaletteOpen = useWorkspaceStore((s) => s.commandPaletteOpen);
   const bootstrapConfig = useWorkspaceStore((s) => s.bootstrapConfig);
@@ -189,7 +192,7 @@ export const App: React.FC = () => {
     };
   }, [setSheets, handleProgressEvent, pushToast, setActiveModal]);
 
-  // 全局快捷键：Ctrl+K / Ctrl+B / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Ctrl+F
+  // 全局快捷键：Ctrl+K / Ctrl+B / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Ctrl+F / Ctrl+G
   useEffect(() => {
     const onKeyDown = async (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
@@ -217,11 +220,12 @@ export const App: React.FC = () => {
           inMonaco);
       if (inInput || overlayCount > 0 || state.commandPaletteOpen) return;
 
-      // 设置页下按 Esc 返回工作区，并跳过网格编辑快捷键
-      if (state.settingsOpen) {
+      // 设置页 / 关于页下按 Esc 返回工作区，并跳过网格编辑快捷键
+      if (state.settingsOpen || state.aboutOpen) {
         if (e.key === "Escape") {
           e.preventDefault();
-          setSettingsOpen(false);
+          if (state.settingsOpen) setSettingsOpen(false);
+          if (state.aboutOpen) setAboutOpen(false);
         }
         return;
       }
@@ -237,7 +241,7 @@ export const App: React.FC = () => {
 
       const curSheet =
         state.sheets.find((s) => s.sheetId === state.activeSheetId) ?? null;
-      if (!curSheet) return;
+      if (!curSheet || state.committedViewportSheetId !== curSheet.sheetId) return;
 
       if ((e.ctrlKey || e.metaKey) && keyLower === "z" && !e.shiftKey) {
         e.preventDefault();
@@ -259,6 +263,9 @@ export const App: React.FC = () => {
       } else if ((e.ctrlKey || e.metaKey) && keyLower === "f") {
         e.preventDefault();
         setActiveModal("findReplace");
+      } else if ((e.ctrlKey || e.metaKey) && keyLower === "g") {
+        e.preventDefault();
+        setActiveModal("gotoCoord");
       } else if ((e.ctrlKey || e.metaKey) && keyLower === "c") {
         const selectedDomText = window.getSelection()?.toString() ?? "";
         if (selectedDomText.length > 0) return;
@@ -289,27 +296,36 @@ export const App: React.FC = () => {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [upsertSheet, setActiveModal, setCommandPaletteOpen, setSettingsOpen, toggleSidebar, pushToast]);
+  }, [upsertSheet, setActiveModal, setCommandPaletteOpen, setSettingsOpen, setAboutOpen, toggleSidebar, pushToast]);
 
   const handleOpenPicker = () => void openLocalFilesDialog();
   const handleCreateBlank = () => void createBlankSheetAction();
 
   return (
     <div
-      className="w-screen h-screen flex flex-col overflow-hidden"
-      style={{ backgroundColor: "var(--swiss-bg)", color: "var(--swiss-ink)" }}
+      className="w-screen h-screen flex flex-col overflow-hidden bg-[var(--swiss-bg)] text-[var(--swiss-ink)] border border-[var(--swiss-rule)]"
     >
       <TopToolbar />
 
-      {/* 核心工作区：独立设置页覆盖显示，保持主编辑流与 SQL 控制台挂载不丢草稿 */}
+      {/* 核心工作区：独立设置页 / 关于页覆盖显示，保持主编辑流与 SQL 控制台挂载不丢草稿 */}
       {settingsOpen && <SettingsPage />}
+      {aboutOpen && (
+        <ColophonPage
+          headerRight={
+            <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--swiss-ink-muted)] pb-0.5">
+              <span className="swiss-kbd">Esc</span>
+              <span>返回工作区</span>
+            </div>
+          }
+        />
+      )}
       <div
         className={
-          settingsOpen
+          settingsOpen || aboutOpen
             ? "hidden"
             : "flex-1 flex min-h-0 overflow-hidden"
         }
-        aria-hidden={settingsOpen}
+        aria-hidden={settingsOpen || aboutOpen}
       >
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
             <FormulaPreviewBar />
@@ -318,95 +334,10 @@ export const App: React.FC = () => {
               {activeSheet ? (
                 <CanvasGrid sheet={activeSheet} />
               ) : (
-                /* 瑞士排版极简扉页式空态欢迎页 */
-                <div
-                  className="flex-1 flex items-center justify-center p-10 overflow-y-auto"
-                  style={{ backgroundColor: "var(--swiss-bg)" }}
-                >
-                  <div
-                    className="w-[clamp(640px,56vw,840px)] max-w-full border rounded-[4px] overflow-hidden"
-                    style={{
-                      backgroundColor: "var(--swiss-bg)",
-                      borderColor: "var(--swiss-rule)",
-                    }}
-                  >
-                    {/* 扉页顶部索引栏 */}
-                    <div
-                      className="px-8 py-3.5 border-b flex items-center justify-between text-[11.5px] font-mono"
-                      style={{
-                        backgroundColor: "var(--swiss-surface)",
-                        borderColor: "var(--swiss-rule)",
-                        color: "var(--swiss-ink-secondary)",
-                      }}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className="inline-block w-2 h-2 rounded-full"
-                          style={{ backgroundColor: "var(--brand-signal)" }}
-                        />
-                        <span className="tracking-widest uppercase">
-                          GRID / 21 · LOCAL DATA WORKBENCH
-                        </span>
-                      </div>
-                      <span className="tabular-nums opacity-75">v{APP_META.version}</span>
-                    </div>
-
-                    {/* 主视觉标题区：舒展极简标题 + 操作按钮 */}
-                    <div
-                      className="px-12 py-12 border-b space-y-8"
-                      style={{ borderColor: "var(--swiss-rule)" }}
-                    >
-                      <h1 className="text-[48px] font-semibold tracking-tight leading-none">
-                        Grid21
-                      </h1>
-
-                      <div className="flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={handleOpenPicker}
-                          className="swiss-btn-primary inline-flex items-center gap-2.5 h-11 px-5 rounded-[3px] text-[14px] font-medium cursor-pointer"
-                        >
-                          <FolderOpen className="w-[18px] h-[18px]" />
-                          <span>打开本地文件</span>
-                          <ArrowUpRight className="w-4 h-4 opacity-80" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleCreateBlank}
-                          className="swiss-btn-secondary inline-flex items-center gap-2.5 h-11 px-5 rounded-[3px] text-[14px] font-medium cursor-pointer"
-                        >
-                          <Plus className="w-[18px] h-[18px]" />
-                          <span>新建空白表</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 底部单行格式横条 */}
-                    <div
-                      className="px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-xs"
-                      style={{
-                        backgroundColor: "var(--swiss-surface)",
-                      }}
-                    >
-                      <span className="swiss-mono-label shrink-0">支持格式</span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {["CSV", "TSV", "TXT", "XLSX", "XLS", "PARQUET"].map((ext) => (
-                          <span
-                            key={ext}
-                            className="px-2.5 py-1 rounded-[3px] border font-mono text-[12px]"
-                            style={{
-                              backgroundColor: "var(--swiss-bg)",
-                              borderColor: "var(--swiss-rule)",
-                              color: "var(--swiss-ink)",
-                            }}
-                          >
-                            .{ext.toLowerCase()}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <EmptyWorkbenchStage
+                  onOpenFiles={handleOpenPicker}
+                  onCreateBlank={handleCreateBlank}
+                />
               )}
 
               <ProgressBanner />
@@ -435,7 +366,7 @@ export const App: React.FC = () => {
       {activeModal === "export" && <ExportModal key={modalInstance} />}
       {activeModal === "reload" && <ReloadImportModal key={modalInstance} />}
       {activeModal === "findReplace" && <FindReplaceModal key={modalInstance} />}
-      <ColophonModal open={activeModal === "about"} onClose={() => setActiveModal(null)} />
+      {activeModal === "gotoCoord" && <GotoCoordModal key={modalInstance} />}
       <ModalShell
         open={activeModal === "closeConfirm"}
         onClose={() => setActiveModal(null)}
@@ -451,6 +382,13 @@ export const App: React.FC = () => {
             >
               Grid21 为纯会话式清洗工作台，退出后将自动清理临时工作库。确认放弃未导出的变更并退出吗？
             </p>
+            <ul className="max-h-36 overflow-auto text-xs">
+              {dirtySheets.map((sheet, index) => (
+                <li key={sheet.sheetId} className="break-all">
+                  「{sheet.alias}」{index === 0 && dirtySheets.length > 1 && "（优先导出）"}
+                </li>
+              ))}
+            </ul>
           </div>
           <div className="flex justify-end gap-2">
             <button
@@ -460,7 +398,8 @@ export const App: React.FC = () => {
               返回编辑
             </button>
             <button
-              onClick={() => setActiveModal("export")}
+              disabled={!dirtySheets.length}
+              onClick={openFirstDirtyExport}
               className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer"
             >
               先去导出

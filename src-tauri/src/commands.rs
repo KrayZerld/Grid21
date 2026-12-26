@@ -5,17 +5,16 @@ use uuid::Uuid;
 
 use crate::domain::core::error::{GridError, GridResult};
 use crate::domain::core::types::{
-    ColumnType, ExportConfig, ExportTemplate, FilterSpec, ImportSpec, ProgressPayload,
-    SelectionStats, SheetMeta, SortSpec, SqlSnippet, TopValueItem, ViewportResponse,
+    ColumnType, ExportConfig, FilterSpec, ImportSpec, ProgressPayload, SelectionStats, SheetMeta,
+    SortSpec, SqlSnippet, TopValueItem, ViewportResponse,
 };
 use crate::domain::core::workspace::{CloseSheetResult, WorkspaceManager};
 use crate::domain::ops::{
-    autofill::{self, AutofillRequest, AutofillResult},
+    autofill::{self, ApplyColumnFormulaRequest, AutofillRequest, AutofillResult},
     io_export::{self, ExportResult},
     io_import::{self, ReloadPreviewResponse},
     join_dedup::{
-        self, DedupPreviewResult, DedupRequest, DedupResult, JoinRequest, JoinResult, MergeRequest,
-        MergeResult,
+        self, DedupRequest, DedupResult, JoinRequest, JoinResult, MergeRequest, MergeResult,
     },
     sql_console::{self, SqlQueryResult},
     structure::{
@@ -27,6 +26,9 @@ use crate::domain::ops::{
 
 use crate::shell::config::{AppConfig, ConfigStore};
 use crate::shell::error::{AppError, AppResult};
+use crate::shell::update_check::{
+    check_app_update as fetch_app_update, open_allowed_release_url, AppUpdateInfo,
+};
 
 pub struct AppState {
     pub config: Arc<ConfigStore>,
@@ -58,6 +60,17 @@ pub async fn update_app_preferences(
     })
     .await
     .map_err(|err| AppError::Internal(format!("配置写入任务失败: {err}")))?
+}
+
+#[tauri::command]
+pub async fn check_app_update(app: AppHandle) -> AppResult<AppUpdateInfo> {
+    let current_ver = app.package_info().version.to_string();
+    fetch_app_update(&current_ver).await
+}
+
+#[tauri::command]
+pub fn open_release_url(url: String) -> AppResult<()> {
+    open_allowed_release_url(&url)
 }
 
 pub type SharedWorkspace = Arc<WorkspaceManager>;
@@ -391,11 +404,15 @@ pub async fn cast_column_apply(
 pub async fn delete_rows(
     ws: State<'_, SharedWorkspace>,
     sheet_id: String,
+    expected_revision: u64,
     start_row: u64,
     end_row: u64,
 ) -> GridResult<SheetMeta> {
     let ws_arc = Arc::clone(&ws);
-    run_blocking(move || structure::delete_rows(&ws_arc, &sheet_id, start_row, end_row)).await
+    run_blocking(move || {
+        structure::delete_rows(&ws_arc, &sheet_id, expected_revision, start_row, end_row)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -511,16 +528,6 @@ pub async fn run_merge_sheets(
 }
 
 #[tauri::command]
-pub async fn preview_dedup(
-    ws: State<'_, SharedWorkspace>,
-    sheet_id: String,
-    key_col_ids: Vec<String>,
-) -> GridResult<DedupPreviewResult> {
-    let ws_arc = Arc::clone(&ws);
-    run_blocking(move || join_dedup::preview_dedup(&ws_arc, &sheet_id, &key_col_ids)).await
-}
-
-#[tauri::command]
 pub async fn run_dedup(
     ws: State<'_, SharedWorkspace>,
     request: DedupRequest,
@@ -550,6 +557,38 @@ pub async fn run_autofill(
     match &res {
         Ok(_) => emit_progress(&app, &task_id, "done", Some(100.0), "填充完成", true),
         Err(_) => emit_progress(&app, &task_id, "error", None, "填充失败", true),
+    }
+    res
+}
+
+#[tauri::command]
+pub async fn apply_column_formula(
+    app: AppHandle,
+    ws: State<'_, SharedWorkspace>,
+    request: ApplyColumnFormulaRequest,
+) -> GridResult<AutofillResult> {
+    let ws_arc = Arc::clone(&ws);
+    let task_id = Uuid::new_v4().simple().to_string();
+
+    emit_progress(
+        &app,
+        &task_id,
+        "formula",
+        Some(30.0),
+        "正在执行整列公式计算...",
+        false,
+    );
+    let res = run_blocking(move || autofill::apply_column_formula(&ws_arc, request)).await;
+    match &res {
+        Ok(_) => emit_progress(
+            &app,
+            &task_id,
+            "done",
+            Some(100.0),
+            "整列公式计算完成",
+            true,
+        ),
+        Err(_) => emit_progress(&app, &task_id, "error", None, "整列公式计算失败", true),
     }
     res
 }
@@ -595,32 +634,6 @@ pub async fn execute_sql_query(
 pub async fn cancel_sql_query(ws: State<'_, SharedWorkspace>) -> GridResult<bool> {
     let ws_arc = Arc::clone(&ws);
     run_blocking(move || sql_console::cancel_sql_query(&ws_arc)).await
-}
-
-#[tauri::command]
-pub async fn load_export_templates(
-    ws: State<'_, SharedWorkspace>,
-) -> GridResult<Vec<ExportTemplate>> {
-    let ws_arc = Arc::clone(&ws);
-    run_blocking(move || ws_arc.load_export_templates()).await
-}
-
-#[tauri::command]
-pub async fn save_export_template(
-    ws: State<'_, SharedWorkspace>,
-    template: ExportTemplate,
-) -> GridResult<Vec<ExportTemplate>> {
-    let ws_arc = Arc::clone(&ws);
-    run_blocking(move || ws_arc.save_export_template(template)).await
-}
-
-#[tauri::command]
-pub async fn delete_export_template(
-    ws: State<'_, SharedWorkspace>,
-    id: String,
-) -> GridResult<Vec<ExportTemplate>> {
-    let ws_arc = Arc::clone(&ws);
-    run_blocking(move || ws_arc.delete_export_template(&id)).await
 }
 
 #[tauri::command]

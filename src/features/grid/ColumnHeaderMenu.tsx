@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../../api/tauri";
+import { SwissSelect } from "../../shell";
 import {
   formatError,
   type CastPreviewResponse,
@@ -371,31 +372,38 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
               <div className="space-y-1.5">
                 <div className="text-[11px] opacity-75">条件筛选</div>
                 <div className="flex gap-1.5">
-                  <select
+                  <SwissSelect
+                    ariaLabel="条件筛选运算符"
+                    size="sm"
                     value={condKind}
-                    onChange={(e) => setCondKind(e.target.value as FilterKind)}
-                    className="swiss-field rounded-[4px] px-2 py-1 text-xs"
-                  >
-                    <option value="contains">包含</option>
-                    <option value="not_contains">不包含</option>
-                    <option value="equals">等于</option>
-                    <option value="not_equals">不等于</option>
-                    <option value="starts_with">开头是</option>
-                    <option value="ends_with">结尾是</option>
-                    <option value="gt">大于 (&gt;)</option>
-                    <option value="gte">大于等于 (&gt;=)</option>
-                    <option value="lt">小于 (&lt;)</option>
-                    <option value="lte">小于等于 (&lt;=)</option>
-                    <option value="between">介于</option>
-                    <option value="is_null">为空</option>
-                    <option value="is_not_null">非空</option>
-                  </select>
+                    onChange={setCondKind}
+                    options={[
+                      { value: "contains" as const, label: "包含" },
+                      { value: "not_contains" as const, label: "不包含" },
+                      { value: "equals" as const, label: "等于" },
+                      { value: "not_equals" as const, label: "不等于" },
+                      { value: "starts_with" as const, label: "开头是" },
+                      { value: "ends_with" as const, label: "结尾是" },
+                      { value: "gt" as const, label: "大于 (>)" },
+                      { value: "gte" as const, label: "大于等于 (>=)" },
+                      { value: "lt" as const, label: "小于 (<)" },
+                      { value: "lte" as const, label: "小于等于 (<=)" },
+                      { value: "between" as const, label: "介于" },
+                      { value: "is_null" as const, label: "为空" },
+                      { value: "is_not_null" as const, label: "非空" },
+                    ]}
+                    className={
+                      condKind === "is_null" || condKind === "is_not_null"
+                        ? "w-full"
+                        : "w-28"
+                    }
+                  />
                   {condKind !== "is_null" && condKind !== "is_not_null" && (
                     <input
                       value={condVal}
                       onChange={(e) => setCondVal(e.target.value)}
                       placeholder="条件值"
-                      className="swiss-field flex-1 min-w-0 rounded-[4px] px-2 py-1 text-xs"
+                      className="swiss-field flex-1 min-w-0 h-7 rounded-[3px] px-2 text-xs"
                     />
                   )}
                 </div>

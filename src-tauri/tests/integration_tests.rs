@@ -5,8 +5,8 @@ use grid21_lib::domain::core::delta::flush_sheet_delta;
 use grid21_lib::domain::core::error::GridError;
 use grid21_lib::domain::core::session::SessionContext;
 use grid21_lib::domain::core::types::{
-    ColumnType, ExportConfig, ExportFieldConfig, ExportTemplate, FilterKind, FilterSpec,
-    ImportSpec, SortSpec, SqlSnippet,
+    ColumnType, ExportConfig, ExportFieldConfig, FilterKind, FilterSpec, ImportSpec, SortSpec,
+    SqlSnippet,
 };
 use grid21_lib::domain::core::workspace::{CloseSheetResult, WorkspaceManager};
 use grid21_lib::domain::ops::{
@@ -29,6 +29,171 @@ fn make_test_ws() -> (tempfile::TempDir, WorkspaceManager) {
 
 fn revision(ws: &WorkspaceManager, id: &str) -> u64 {
     ws.inner.lock().unwrap().sheet_revision(id)
+}
+
+#[test]
+fn stale_delete_and_tail_paste_history() {
+    let (_dir, ws) = make_test_ws();
+    let id = ws
+        .create_blank_sheet(None, Some(2), Some(1))
+        .unwrap()
+        .sheet_id;
+    let old = revision(&ws, &id);
+    structure::paste_tsv(&ws, &id, old, 1, 0, "old", false).unwrap();
+    assert!(structure::delete_rows(&ws, &id, old, 0, 1).is_err());
+    assert!(ws.inner.lock().unwrap().deltas[&id].has_pending());
+    structure::paste_tsv(&ws, &id, revision(&ws, &id), 1, 0, "new\na\nb", false).unwrap();
+    WorkspaceManager::flush_sheet_inner(&mut ws.inner.lock().unwrap(), &id).unwrap();
+    assert_eq!(structure::undo(&ws, &id).unwrap().total_rows, 2);
+    assert_eq!(
+        view::get_viewport(&ws, &id, 1, 3, 0, 1).unwrap().cells,
+        vec![vec![Some("old".to_string())]]
+    );
+    assert_eq!(structure::redo(&ws, &id).unwrap().visible_rows, 4);
+    assert_eq!(
+        view::copy_selection_tsv(&ws, &id, 1, 3, 0, 0)
+            .unwrap()
+            .trim(),
+        "new\na\nb"
+    );
+    // Inject a missing physical column to fail the old-value read after append.
+    let mut inner = ws.inner.lock().unwrap();
+    inner.sheets[0].columns[0].col_id = "missing".into();
+    drop(inner);
+    assert!(structure::paste_tsv(&ws, &id, revision(&ws, &id), 3, 0, "x\ny", false).is_err());
+    let inner = ws.inner.lock().unwrap();
+    let count: u64 = inner
+        .conn
+        .query_row(
+            &format!(
+                "SELECT COUNT(*) FROM {}",
+                WorkspaceManager::phys_table_name(&id)
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 4);
+    assert_eq!(inner.sheets[0].total_rows, 4);
+}
+
+#[test]
+fn long_cycles_and_scientific_steps() {
+    let (_dir, ws) = make_test_ws();
+    for end in [2005, 7000] {
+        let id = ws
+            .create_blank_sheet(None, Some(end + 1), Some(3))
+            .unwrap()
+            .sheet_id;
+        let source = (0..1001)
+            .map(|i| {
+                if i == 1000 {
+                    "tail"
+                } else if i % 2 == 0 {
+                    "A"
+                } else {
+                    "B"
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for (col, src, source_end_row) in [
+            (0, source.as_str(), 1000),
+            (1, "1e-3\n2e-3", 1),
+            (2, "1.2e-3\n2.4e-3", 1),
+        ] {
+            structure::paste_tsv(&ws, &id, revision(&ws, &id), 0, col, src, false).unwrap();
+            let result = autofill::run_autofill(
+                &ws,
+                AutofillRequest {
+                    sheet_id: id.clone(),
+                    expected_revision: revision(&ws, &id),
+                    col_id: format!("c{col}"),
+                    source_start_row: 0,
+                    source_end_row,
+                    target_end_row: Some(end),
+                    force_increment: false,
+                    formula_expr: None,
+                },
+            )
+            .unwrap();
+            assert_eq!(result.used_vectorized_sql, end == 7000);
+        }
+        let vp = view::get_viewport(&ws, &id, 2001, 2, 0, 1).unwrap();
+        assert_eq!(vp.cells[0][0].as_deref(), Some("tail"));
+        assert_eq!(vp.cells[1][0].as_deref(), Some("A"));
+        let vp = view::get_viewport(&ws, &id, 2, 1, 1, 2).unwrap();
+        assert_eq!(vp.cells[0][0].as_deref(), Some("0.003"));
+        assert_eq!(vp.cells[0][1].as_deref(), Some("0.0036"));
+    }
+}
+
+#[test]
+fn exact_types_in_sql_and_parquet() {
+    let (dir, ws) = make_test_ws();
+    let sql = "SELECT 18446744073709551615::UBIGINT AS u,
+                      18446744073709551616::HUGEINT AS h,
+                      123456789012345678.123456789::DECIMAL(27,9) AS d";
+    let result = sql_console::execute_sql_query(&ws, sql, None).unwrap();
+    let path = dir.path().join("wide.parquet");
+    ws.inner
+        .lock()
+        .unwrap()
+        .conn
+        .execute_batch(&format!(
+            "COPY (SELECT u, h::DECIMAL(38,0) AS h, d FROM ({sql})) TO '{}' (FORMAT PARQUET)",
+            path.display().to_string().replace('\'', "''")
+        ))
+        .unwrap();
+    let parquet = io_import::import_file(&ws, path.to_str().unwrap(), |_, _, _| {})
+        .unwrap()
+        .remove(0);
+    for sheet in [result.sheet, parquet] {
+        let vp = view::get_viewport(&ws, &sheet.sheet_id, 0, 1, 0, 3).unwrap();
+        assert_eq!(vp.cells[0][0].as_deref(), Some("18446744073709551615"));
+        assert_eq!(
+            vp.cells[0][2].as_deref(),
+            Some("123456789012345678.123456789")
+        );
+        assert_eq!(vp.cells[0][1].as_deref(), Some("18446744073709551616"));
+    }
+    assert_eq!(
+        ColumnType::from_duckdb_str("INTEGER[]"),
+        ColumnType::Varchar
+    );
+}
+
+#[test]
+fn outer_join_counts_only_pairs() {
+    let (_dir, ws) = make_test_ws();
+    let left = ws.create_blank_sheet(None, Some(2), Some(1)).unwrap();
+    let right = ws.create_blank_sheet(None, Some(2), Some(2)).unwrap();
+    for (id, src) in [(&left.sheet_id, "a\nb"), (&right.sheet_id, "b\nc")] {
+        structure::paste_tsv(&ws, id, revision(&ws, id), 0, 0, src, false).unwrap();
+    }
+    for (mode, unmatched) in [("right", 1), ("full", 2)] {
+        let res = join_dedup::run_vlookup_join(
+            &ws,
+            JoinRequest {
+                left_sheet_id: left.sheet_id.clone(),
+                right_sheet_id: right.sheet_id.clone(),
+                keys: vec![JoinKeyPair {
+                    left_col_id: "c0".into(),
+                    right_col_id: "c0".into(),
+                }],
+                bring_cols: vec![JoinBringCol {
+                    right_col_id: "c1".into(),
+                    output_name: "extra".into(),
+                }],
+                mode: mode.into(),
+                cast_keys_as_text: false,
+                output_mode: "new_sheet".into(),
+                output_sheet_name: None,
+            },
+        )
+        .unwrap();
+        assert_eq!((res.matched_rows, res.unmatched_rows), (1, unmatched));
+    }
 }
 
 #[test]
@@ -472,7 +637,17 @@ fn test_delta_undo_redo_filter_view_and_magic_null_string() {
     let vp = view::get_viewport(&ws, &sheet.sheet_id, 0, 5, 0, 3).unwrap();
     assert_eq!(vp.cells[0][1].as_deref(), Some("C_Edited"));
 
-    let blocked = join_dedup::preview_dedup(&ws, &sheet.sheet_id, &["c2".into()]).unwrap_err();
+    let blocked = join_dedup::run_dedup(
+        &ws,
+        DedupRequest {
+            sheet_id: sheet.sheet_id.clone(),
+            key_col_ids: vec!["c2".into()],
+            keep_strategy: "first".into(),
+            output_mode: "new_sheet".into(),
+            export_duplicates_sheet: false,
+        },
+    )
+    .unwrap_err();
     assert!(matches!(blocked, GridError::ActiveViewBlocked(_)));
 
     structure::undo(&ws, &sheet.sheet_id).unwrap();
@@ -560,8 +735,6 @@ fn test_vlookup_dedup_and_sql_console_security_hardening() {
     assert_eq!(vp.cells[2][4].as_deref(), None);
 
     // 批量去重（replace_current + export_duplicates_sheet）
-    let prev = join_dedup::preview_dedup(&ws, &right.sheet_id, &["c0".into()]).unwrap();
-    assert_eq!(prev.duplicate_rows, 1);
     let dedup_res = join_dedup::run_dedup(
         &ws,
         DedupRequest {
@@ -752,20 +925,6 @@ fn reload_rejects_edits_during_staging_and_preserves_undo() {
     assert_eq!(cell().as_deref(), Some("old"));
     io_import::reload_sheet(&ws, id, spec, |_, _, _| {}).unwrap();
     assert_eq!(cell().as_deref(), Some("reloaded"));
-}
-
-#[test]
-fn old_and_new_template_fields_round_trip() {
-    use grid21_lib::domain::core::types::ExportTemplateField;
-    let old = serde_json::json!({"colId":"c0","outputName":"ID","included":true,
-        "forceText":false,"dateFormat":null,"decimalPlaces":null});
-    let mut field: ExportTemplateField = serde_json::from_value(old.clone()).unwrap();
-    assert!(field.source_name.is_none());
-    assert_eq!(serde_json::to_value(&field).unwrap(), old);
-    field.source_name = Some("订单号".into());
-    let saved = serde_json::to_value(&field).unwrap();
-    assert_eq!(saved["sourceName"], "订单号");
-    assert_eq!(saved["outputName"], "ID");
 }
 
 #[test]
@@ -1117,7 +1276,14 @@ fn test_structure_ops_ordering_find_replace_reload_and_config_atomicity() {
 
     // 3. 验证 10,000 行 delete_rows 与 apply_sort_filter 在 preserve_insertion_order=false 下严格保序
     structure::cast_column_apply(&ws, &sheet.sheet_id, "c0", ColumnType::BigInt, false).unwrap();
-    let after_del = structure::delete_rows(&ws, &sheet.sheet_id, 100, 199).unwrap();
+    let after_del = structure::delete_rows(
+        &ws,
+        &sheet.sheet_id,
+        revision(&ws, &sheet.sheet_id),
+        100,
+        199,
+    )
+    .unwrap();
     assert_eq!(after_del.total_rows, 9_900);
     let vp_del = view::get_viewport(&ws, &sheet.sheet_id, 98, 5, 0, 1).unwrap();
     assert_eq!(vp_del.cells[0][0].as_deref(), Some("98"));
@@ -1190,24 +1356,6 @@ fn test_structure_ops_ordering_find_replace_reload_and_config_atomicity() {
     assert_eq!(still_intact.cells[0][0].as_deref(), Some("0"));
 
     // 6. 原子配置读写与锁文件孤儿清理测试
-    let saved_tpls = ws
-        .save_export_template(ExportTemplate {
-            id: "t1".into(),
-            name: "测试模板".into(),
-            format: "csv".into(),
-            delimiter: ",".into(),
-            encoding: "utf8-bom".into(),
-            quote_all: false,
-            null_repr: "".into(),
-            xlsx_split_mode: "files".into(),
-            xlsx_chunk_rows: 1_000_000,
-            parquet_compression: "snappy".into(),
-            fields: vec![],
-        })
-        .unwrap();
-    assert_eq!(saved_tpls.len(), 1);
-    assert_eq!(ws.delete_export_template("t1").unwrap().len(), 0);
-
     let saved_snips = ws
         .save_sql_snippet(SqlSnippet {
             id: "s1".into(),

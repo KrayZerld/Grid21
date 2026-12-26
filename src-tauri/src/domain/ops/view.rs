@@ -655,12 +655,82 @@ pub fn get_selection_stats(
     let r1 = start_row.max(end_row).min(meta.visible_rows - 1);
     let c0 = start_col.min(end_col).min(meta.columns.len() - 1);
     let c1 = start_col.max(end_col).min(meta.columns.len() - 1);
-    let selected_cols = &meta.columns[c0..=c1];
+    let snapshot = StatsSnapshot::capture(&inner, meta, c0, c1, r0, r1)?;
+    drop(inner);
+    compute_selection_stats(ws, snapshot, r0, r1)
+}
+
+struct StatsSnapshot {
+    conn: Connection,
+    sheet_id: String,
+    revision: u64,
+    has_active_view: bool,
+    columns: Vec<ColumnMeta>,
+    pending: HashMap<u64, HashMap<String, Option<String>>>,
+}
+
+impl StatsSnapshot {
+    fn capture(
+        inner: &crate::domain::core::workspace::WorkspaceInner,
+        meta: &SheetMeta,
+        c0: usize,
+        c1: usize,
+        r0: u64,
+        r1: u64,
+    ) -> GridResult<Self> {
+        let sheet_id = &meta.sheet_id;
+        let columns = &meta.columns[c0..=c1];
+        let mut pending = HashMap::new();
+        if let Some(delta) = inner.deltas.get(sheet_id).filter(|d| d.has_pending()) {
+            let ids: HashSet<_> = columns.iter().map(|c| c.col_id.as_str()).collect();
+            for (&rid, edits) in &delta.pending {
+                if !meta.has_active_view && !(r0..=r1).contains(&rid) {
+                    continue;
+                }
+                let selected: HashMap<_, _> = edits
+                    .iter()
+                    .filter(|(id, _)| ids.contains(id.as_str()))
+                    .map(|(id, val)| (id.clone(), val.clone()))
+                    .collect();
+                if !selected.is_empty() {
+                    pending.insert(rid, selected);
+                }
+            }
+        }
+        Ok(Self {
+            conn: inner.conn.try_clone()?,
+            sheet_id: sheet_id.clone(),
+            revision: inner.sheet_revision(sheet_id),
+            has_active_view: meta.has_active_view,
+            columns: columns.to_vec(),
+            pending,
+        })
+    }
+}
+
+fn compute_selection_stats(
+    ws: &WorkspaceManager,
+    snapshot: StatsSnapshot,
+    r0: u64,
+    r1: u64,
+) -> GridResult<SelectionStats> {
+    let StatsSnapshot {
+        conn,
+        sheet_id,
+        revision,
+        has_active_view,
+        columns,
+        pending,
+    } = snapshot;
+    let sheet_id = sheet_id.as_str();
+    let selected_cols = columns.as_slice();
+    // 聚合与旧值回读必须使用同一快照，避免并发刷盘导致重复叠加。
+    let tx = conn.unchecked_transaction()?;
 
     let numeric_eligible = selected_cols.iter().all(|c| c.data_type.is_numeric());
     let phys = WorkspaceManager::phys_table_name(sheet_id);
 
-    let from_clause = if meta.has_active_view {
+    let from_clause = if has_active_view {
         let view = WorkspaceManager::view_table_name(sheet_id);
         format!(
             "{view} v JOIN {phys} p ON v.orig_rid = p.__rid WHERE v.__vrid BETWEEN {r0} AND {r1}",
@@ -705,7 +775,7 @@ pub fn get_selection_stats(
 
     let sql = format!("SELECT {} FROM {}", agg_exprs.join(", "), from_clause);
     let (mut total_non_empty, mut total_sum, mut numeric_count) =
-        inner.conn.query_row(&sql, [], |r| {
+        conn.query_row(&sql, [], |r| {
             let mut non_empty = 0u64;
             let mut sum = 0.0f64;
             let mut num_cnt = 0u64;
@@ -727,159 +797,133 @@ pub fn get_selection_stats(
         })?;
 
     // 在内存中精确叠加未刷盘的 DeltaMap 覆盖值（无需 flush_sheet_inner）
-    if let Some(delta) = inner.deltas.get(sheet_id) {
-        if delta.has_pending() {
-            let selected_col_map: HashMap<&str, ColumnType> = selected_cols
-                .iter()
-                .map(|c| (c.col_id.as_str(), c.data_type))
-                .collect();
-
-            // 收集处于选区列内的所有候选 pending 行
-            let mut cand_rids: Vec<u64> = Vec::new();
-            for (&rid, cols) in &delta.pending {
-                if !meta.has_active_view && (rid < r0 || rid > r1) {
-                    continue;
-                }
-                if cols
-                    .keys()
-                    .any(|k| selected_col_map.contains_key(k.as_str()))
-                {
-                    cand_rids.push(rid);
-                }
-            }
-
-            if !cand_rids.is_empty() {
-                // 若存在筛选/排序视图，先过滤出确实落在当前可见选区 [r0, r1] 内的 orig_rid（超 500 改走临时表 JOIN 防巨型 IN 解析退化）
-                let in_scope_rids: HashSet<u64> = if meta.has_active_view {
-                    let view = WorkspaceManager::view_table_name(sheet_id);
-                    let mut set = HashSet::new();
-                    if cand_rids.len() > 500 {
-                        let tmp_name = "__g21_stat_cand_rids";
-                        load_rids_into_temp_table(&inner.conn, tmp_name, &cand_rids)?;
-                        let check_sql = format!(
-                            "SELECT v.orig_rid::UBIGINT
+    if !pending.is_empty() {
+        let cand_rids: Vec<_> = pending.keys().copied().collect();
+        // 若存在筛选/排序视图，先过滤出确实落在当前可见选区 [r0, r1] 内的 orig_rid（超 500 改走临时表 JOIN 防巨型 IN 解析退化）
+        let in_scope_rids: HashSet<u64> = if has_active_view {
+            let view = WorkspaceManager::view_table_name(sheet_id);
+            let mut set = HashSet::new();
+            if cand_rids.len() > 500 {
+                let tmp_name = "__g21_stat_cand_rids";
+                load_rids_into_temp_table(&conn, tmp_name, &cand_rids)?;
+                let check_sql = format!(
+                    "SELECT v.orig_rid::UBIGINT
                              FROM {view} v
                              JOIN {tmp} t ON v.orig_rid = t.__rid
                              WHERE v.__vrid BETWEEN {r0} AND {r1}",
-                            view = quote_ident(&view),
-                            tmp = quote_ident(tmp_name),
-                            r0 = r0,
-                            r1 = r1,
-                        );
-                        let mut st = inner.conn.prepare(&check_sql)?;
-                        let mut rs = st.query([])?;
-                        while let Some(row) = rs.next()? {
-                            set.insert(row.get::<_, u64>(0)?);
-                        }
-                        let _ = inner.conn.execute_batch(&format!(
-                            "DROP TABLE IF EXISTS {};",
-                            quote_ident(tmp_name)
-                        ));
-                    } else {
-                        let id_list = cand_rids
-                            .iter()
-                            .map(|r| r.to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let check_sql = format!(
+                    view = quote_ident(&view),
+                    tmp = quote_ident(tmp_name),
+                    r0 = r0,
+                    r1 = r1,
+                );
+                let mut st = conn.prepare(&check_sql)?;
+                let mut rs = st.query([])?;
+                while let Some(row) = rs.next()? {
+                    set.insert(row.get::<_, u64>(0)?);
+                }
+                let _ =
+                    conn.execute_batch(&format!("DROP TABLE IF EXISTS {};", quote_ident(tmp_name)));
+            } else {
+                let id_list = cand_rids
+                    .iter()
+                    .map(|r| r.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let check_sql = format!(
                             "SELECT orig_rid::UBIGINT FROM {view} WHERE __vrid BETWEEN {r0} AND {r1} AND orig_rid IN ({ids})",
                             view = quote_ident(&view),
                             r0 = r0,
                             r1 = r1,
                             ids = id_list
                         );
-                        let mut st = inner.conn.prepare(&check_sql)?;
-                        let mut rs = st.query([])?;
-                        while let Some(row) = rs.next()? {
-                            set.insert(row.get::<_, u64>(0)?);
-                        }
-                    }
-                    set
-                } else {
-                    cand_rids.into_iter().collect()
-                };
+                let mut st = conn.prepare(&check_sql)?;
+                let mut rs = st.query([])?;
+                while let Some(row) = rs.next()? {
+                    set.insert(row.get::<_, u64>(0)?);
+                }
+            }
+            set
+        } else {
+            cand_rids.into_iter().collect()
+        };
 
-                if !in_scope_rids.is_empty() {
-                    let col_selects = selected_cols
-                        .iter()
-                        .map(|c| format!("CAST(p.{} AS VARCHAR)", quote_ident(&c.col_id)))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let use_tmp_join = in_scope_rids.len() > 500;
-                    let tmp_scope = "__g21_stat_scope_rids";
-                    let old_sql = if use_tmp_join {
-                        let rids_vec: Vec<u64> = in_scope_rids.iter().copied().collect();
-                        load_rids_into_temp_table(&inner.conn, tmp_scope, &rids_vec)?;
-                        format!(
-                            "SELECT p.__rid::UBIGINT, {cols}
+        if !in_scope_rids.is_empty() {
+            let col_selects = selected_cols
+                .iter()
+                .map(|c| format!("CAST(p.{} AS VARCHAR)", quote_ident(&c.col_id)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let use_tmp_join = in_scope_rids.len() > 500;
+            let tmp_scope = "__g21_stat_scope_rids";
+            let old_sql = if use_tmp_join {
+                let rids_vec: Vec<u64> = in_scope_rids.iter().copied().collect();
+                load_rids_into_temp_table(&conn, tmp_scope, &rids_vec)?;
+                format!(
+                    "SELECT p.__rid::UBIGINT, {cols}
                              FROM {phys} p
                              JOIN {tmp} t ON p.__rid = t.__rid",
-                            cols = col_selects,
-                            phys = quote_ident(&phys),
-                            tmp = quote_ident(tmp_scope),
-                        )
-                    } else {
-                        let id_list = in_scope_rids
-                            .iter()
-                            .map(|r| r.to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        format!(
-                            "SELECT p.__rid::UBIGINT, {cols} FROM {phys} p WHERE p.__rid IN ({ids})",
-                            cols = col_selects,
-                            phys = quote_ident(&phys),
-                            ids = id_list
-                        )
-                    };
-                    let mut st = inner.conn.prepare(&old_sql)?;
-                    let mut rs = st.query([])?;
-                    while let Some(row) = rs.next()? {
-                        let rid: u64 = row.get(0)?;
-                        if let Some(col_overrides) = delta.pending.get(&rid) {
-                            for (i, col_meta) in selected_cols.iter().enumerate() {
-                                let Some(new_val) = col_overrides.get(&col_meta.col_id) else {
-                                    continue;
-                                };
-                                let old_val: Option<String> = row.get(i + 1)?;
-                                let old_ne = is_non_empty_cell(&old_val, col_meta.data_type);
-                                let new_ne = is_non_empty_cell(new_val, col_meta.data_type);
-                                match (old_ne, new_ne) {
-                                    (true, false) => {
-                                        total_non_empty = total_non_empty.saturating_sub(1);
-                                    }
-                                    (false, true) => {
-                                        total_non_empty = total_non_empty.saturating_add(1);
-                                    }
-                                    _ => {}
-                                }
-                                if numeric_eligible {
-                                    if let Some(old_n) = old_val
-                                        .as_deref()
-                                        .and_then(|s| s.trim().parse::<f64>().ok())
-                                    {
-                                        numeric_count = numeric_count.saturating_sub(1);
-                                        total_sum -= old_n;
-                                    }
-                                    if let Some(new_n) = new_val
-                                        .as_deref()
-                                        .and_then(|s| s.trim().parse::<f64>().ok())
-                                    {
-                                        numeric_count = numeric_count.saturating_add(1);
-                                        total_sum += new_n;
-                                    }
-                                }
+                    cols = col_selects,
+                    phys = quote_ident(&phys),
+                    tmp = quote_ident(tmp_scope),
+                )
+            } else {
+                let id_list = in_scope_rids
+                    .iter()
+                    .map(|r| r.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "SELECT p.__rid::UBIGINT, {cols} FROM {phys} p WHERE p.__rid IN ({ids})",
+                    cols = col_selects,
+                    phys = quote_ident(&phys),
+                    ids = id_list
+                )
+            };
+            let mut st = conn.prepare(&old_sql)?;
+            let mut rs = st.query([])?;
+            while let Some(row) = rs.next()? {
+                let rid: u64 = row.get(0)?;
+                if let Some(col_overrides) = pending.get(&rid) {
+                    for (i, col_meta) in selected_cols.iter().enumerate() {
+                        let Some(new_val) = col_overrides.get(&col_meta.col_id) else {
+                            continue;
+                        };
+                        let old_val: Option<String> = row.get(i + 1)?;
+                        let old_ne = is_non_empty_cell(&old_val, col_meta.data_type);
+                        let new_ne = is_non_empty_cell(new_val, col_meta.data_type);
+                        match (old_ne, new_ne) {
+                            (true, false) => {
+                                total_non_empty = total_non_empty.saturating_sub(1);
+                            }
+                            (false, true) => {
+                                total_non_empty = total_non_empty.saturating_add(1);
+                            }
+                            _ => {}
+                        }
+                        if numeric_eligible {
+                            if let Some(old_n) = old_val
+                                .as_deref()
+                                .and_then(|s| s.trim().parse::<f64>().ok())
+                            {
+                                numeric_count = numeric_count.saturating_sub(1);
+                                total_sum -= old_n;
+                            }
+                            if let Some(new_n) = new_val
+                                .as_deref()
+                                .and_then(|s| s.trim().parse::<f64>().ok())
+                            {
+                                numeric_count = numeric_count.saturating_add(1);
+                                total_sum += new_n;
                             }
                         }
                     }
-                    drop(rs);
-                    drop(st);
-                    if use_tmp_join {
-                        let _ = inner.conn.execute_batch(&format!(
-                            "DROP TABLE IF EXISTS {};",
-                            quote_ident(tmp_scope)
-                        ));
-                    }
                 }
+            }
+            drop(rs);
+            drop(st);
+            if use_tmp_join {
+                let _ = conn
+                    .execute_batch(&format!("DROP TABLE IF EXISTS {};", quote_ident(tmp_scope)));
             }
         }
     }
@@ -890,6 +934,11 @@ pub fn get_selection_stats(
         (None, None)
     };
 
+    tx.commit()?;
+    ws.inner
+        .lock()
+        .map_err(|e| GridError::Internal(e.to_string()))?
+        .verify_revision(sheet_id, revision)?;
     Ok(SelectionStats {
         count: total_cells,
         non_empty: total_non_empty,
@@ -997,4 +1046,37 @@ pub fn copy_selection_tsv(
         lines.push(fields.join("\t"));
     }
     Ok(lines.join("\n"))
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+    use crate::domain::core::session::SessionContext;
+    use crate::domain::ops::structure;
+
+    #[test]
+    fn stats_snapshot_allows_viewport_and_rejects_stale_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = SessionContext::create_in_root(dir.path()).unwrap();
+        let ws = WorkspaceManager::new_with_paths(session, dir.path().join("config")).unwrap();
+        let sheet = ws.create_blank_sheet(None, Some(100_000), Some(1)).unwrap();
+        let id = &sheet.sheet_id;
+        let rev = ws.inner.lock().unwrap().sheet_revision(id);
+        structure::paste_tsv(&ws, id, rev, 0, 0, &vec!["x"; 501].join("\n"), false).unwrap();
+        let snapshot =
+            StatsSnapshot::capture(&ws.inner.lock().unwrap(), &sheet, 0, 0, 0, 99_999).unwrap();
+        let stats = get_selection_stats(&ws, id, 0, 99_999, 0, 0).unwrap();
+        assert_eq!((stats.count, stats.non_empty), (100_000, 501));
+        let vp = get_viewport(&ws, id, 0, 1, 0, 1).unwrap();
+        assert_eq!(vp.cells[0][0].as_deref(), Some("x"));
+        structure::paste_tsv(&ws, id, vp.revision, 0, 0, "y", false).unwrap();
+        assert!(matches!(
+            compute_selection_stats(&ws, snapshot, 0, 99_999),
+            Err(GridError::InvalidArgument(_))
+        ));
+        assert_eq!(
+            ws.inner.lock().unwrap().deltas[id].pending_cell_count(),
+            501
+        );
+    }
 }

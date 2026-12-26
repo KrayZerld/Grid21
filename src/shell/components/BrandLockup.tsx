@@ -2,6 +2,7 @@ import { APP_META } from "../../app.meta";
 
 export interface BrandLockupProps {
   onClick?: () => void;
+  active?: boolean;
   brandWord?: string;
   code?: string;
   tooltip?: string;
@@ -13,6 +14,7 @@ export interface BrandLockupProps {
  */
 export function BrandLockup({
   onClick,
+  active = false,
   brandWord = APP_META.brandWord,
   code = APP_META.code,
   tooltip = `关于 ${APP_META.name}`,
@@ -46,9 +48,14 @@ export function BrandLockup({
       type="button"
       onClick={onClick}
       aria-label={tooltip}
+      aria-pressed={active || undefined}
       data-tooltip={tooltip}
       data-tooltip-side="bottom"
-      className={`group h-full px-3.5 inline-flex items-center gap-1.5 hover:bg-[var(--swiss-hover)] transition-colors cursor-pointer select-none ${className}`}
+      className={`group h-full px-3.5 inline-flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
+        active
+          ? "bg-[var(--swiss-accent-soft)]"
+          : "hover:bg-[var(--swiss-hover)]"
+      } ${className}`}
     >
       {inner}
     </button>

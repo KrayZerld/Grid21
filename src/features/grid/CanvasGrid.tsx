@@ -32,6 +32,10 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
   const committingRef = useRef(false);
 
   const {
+    frameKey,
+    displaySheet,
+    displaySelection,
+    isSwitchingSheet,
     size,
     topRow,
     topRowRef,
@@ -114,24 +118,27 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     setScrollLeft((prev) => Math.min(prev, maxScrollLeft));
   }, [maxTopRow, maxScrollLeft, setTopRow, setScrollLeft]);
 
-  // 仅在切换 Sheet 时关闭浮层并清理进行中的拖拽
-  useEffect(() => {
+  // 切表或列顺序变化时清理旧坐标对应的编辑框、菜单和拖拽
+  useLayoutEffect(() => {
     dragCleanupRef.current?.();
     setEditing(null);
     setHeaderMenu(null);
     setFillDragTargetRow(null);
     setDraggingColIdx(null);
     setDropColIdx(null);
-  }, [sheet.sheetId]);
+  }, [frameKey]);
 
-  // 同步分层 Canvas 绘制
+  const isSwitchingRef = useRef(isSwitchingSheet);
+  isSwitchingRef.current = isSwitchingSheet;
+
+  // 同步分层 Canvas 绘制（切表首屏未到达前保持绘制旧表完整帧，实现无闪烁原子切换）
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     renderCanvasGrid({
       canvas,
       size,
-      sheet,
+      sheet: displaySheet,
       topRow,
       scrollLeft,
       rowHeight,
@@ -140,7 +147,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
       totalColsWidth,
       dataViewportWidth,
       visibleRowCapacity,
-      selection,
+      selection: displaySelection,
       getCellDisplay,
       fillDragTargetRow,
       draggingColIdx,
@@ -153,7 +160,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     });
   }, [
     size,
-    sheet,
+    displaySheet,
     topRow,
     scrollLeft,
     rowHeight,
@@ -162,7 +169,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     totalColsWidth,
     dataViewportWidth,
     visibleRowCapacity,
-    selection,
+    displaySelection,
     getCellDisplay,
     fillDragTargetRow,
     draggingColIdx,
@@ -193,6 +200,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
+    if (isSwitchingSheet) return;
     const pos = hitTestCell(e.clientX, e.clientY);
     if (!pos) return;
     const { x, y } = pos;
@@ -244,6 +252,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
+    if (isSwitchingSheet) return;
     const pos = hitTestCell(e.clientX, e.clientY);
     if (!pos) return;
     const { x, y } = pos;
@@ -256,7 +265,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || isSwitchingSheet) return;
     const pos = hitTestCell(e.clientX, e.clientY);
     if (!pos) return;
     const { x, y } = pos;
@@ -442,6 +451,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
   };
 
   const handleDoubleClick = (e: React.MouseEvent) => {
+    if (isSwitchingSheet) return;
     const pos = hitTestCell(e.clientX, e.clientY);
     if (!pos) return;
     const { x, y } = pos;
@@ -491,12 +501,12 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     }
   };
 
-  const commitEdit = async (moveDir: "down" | "right" | "none") => {
+  const commitEdit = async (moveDir: "down" | "right" | "none", explicitSubmit = false) => {
     if (!editing || committingRef.current) return;
     committingRef.current = true;
     setEditing(null);
     try {
-      await commitCellDraft(editing, selection, moveDir);
+      await commitCellDraft(editing, selection, moveDir, { explicitSubmit });
     } catch (e) {
       pushToast("error", formatError(e).message);
     }
@@ -504,7 +514,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    if (editing || headerMenu) return;
+    if (isSwitchingSheet || editing || headerMenu) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
@@ -586,7 +596,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
           const current = useWorkspaceStore.getState();
           if (current.activeSheetId !== sheet.sheetId || current.selection !== selection ||
               current.sheetEpochs[sheet.sheetId] !== initial.sheetEpochs[sheet.sheetId]) {
-            pushToast("info", "工作表或选区已变化，请重新选择清空范围");
+            pushToast("info", "表或选区已变化，请重新选择清空范围");
             return;
           }
           const res = await api.clearColumnRange(sheet.sheetId, colMeta.colId, selR0, selR1, revision);
@@ -634,6 +644,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      if (isSwitchingRef.current) return;
       const { maxTopRow: curMaxTop, maxScrollLeft: curMaxLeft } = scrollBoundsRef.current;
       if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         const dx = Math.abs(e.deltaX) > 0 ? e.deltaX : e.deltaY;
@@ -684,7 +695,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
             className="block"
           />
 
-          {editing && editorCoords && (
+          {!isSwitchingSheet && editing && editorCoords && (
             <FloatingEditor
               x={editorCoords.x}
               y={editorCoords.y}
@@ -699,7 +710,8 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
         </div>
 
         <VirtualScrollbar
-          totalRows={sheet.visibleRows}
+          disabled={isSwitchingSheet}
+          totalRows={displaySheet.visibleRows}
           visibleRowCapacity={visibleRowCapacity}
           topRow={topRow}
           height={size.height}
@@ -708,13 +720,14 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
       </div>
 
       <HorizontalScrollbar
+        disabled={isSwitchingSheet}
         totalWidth={totalColsWidth}
         viewportWidth={dataViewportWidth}
         scrollLeft={scrollLeft}
         onScrollLeftChange={setScrollLeft}
       />
 
-      {headerMenu && sheet.columns[headerMenu.colIndex] && (
+      {!isSwitchingSheet && headerMenu && sheet.columns[headerMenu.colIndex] && (
         <ColumnHeaderMenu
           sheet={sheet}
           column={sheet.columns[headerMenu.colIndex]}

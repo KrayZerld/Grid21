@@ -42,11 +42,12 @@ export const TopToolbar: React.FC = () => {
   const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
   const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
   const sidebarOpen = useWorkspaceStore((s) => s.sidebarOpen);
-  const setSidebarOpen = useWorkspaceStore((s) => s.setSidebarOpen);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
-  const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const toggleSettings = useWorkspaceStore((s) => s.toggleSettings);
+  const aboutOpen = useWorkspaceStore((s) => s.aboutOpen);
+  const toggleAbout = useWorkspaceStore((s) => s.toggleAbout);
+  const subpageOpen = settingsOpen || aboutOpen;
   const sqlDrawerOpen = useWorkspaceStore((s) => s.sqlDrawerOpen);
   const setSqlDrawerOpen = useWorkspaceStore((s) => s.setSqlDrawerOpen);
   const themeMode = useWorkspaceStore((s) => s.themeMode);
@@ -57,10 +58,12 @@ export const TopToolbar: React.FC = () => {
   const handleTitlebarMouseDown = useWindowDrag();
 
   const activeSheet = sheets.find((s) => s.sheetId === activeSheetId) ?? null;
+  const ready = useWorkspaceStore((s) => activeSheetId !== null && s.committedViewportSheetId === activeSheetId);
+  const hasRevision = useWorkspaceStore((s) => s.viewportRevision !== null);
   const canReload = Boolean(activeSheet?.importSpec);
 
   const handleUndo = async () => {
-    if (!activeSheet) return;
+    if (!activeSheet || !ready) return;
     try {
       upsertSheet(await api.undo(activeSheet.sheetId));
     } catch (e) {
@@ -69,7 +72,7 @@ export const TopToolbar: React.FC = () => {
   };
 
   const handleRedo = async () => {
-    if (!activeSheet) return;
+    if (!activeSheet || !ready) return;
     try {
       upsertSheet(await api.redo(activeSheet.sheetId));
     } catch (e) {
@@ -77,312 +80,273 @@ export const TopToolbar: React.FC = () => {
     }
   };
 
-  const iconGhostBtn =
-    "inline-flex items-center justify-center w-7 h-7 rounded-[3px] transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed hover:bg-[var(--swiss-active)] active:scale-[0.96] shrink-0";
+  const groupDivider =
+    "flex items-center h-full border-r border-[var(--swiss-rule)] shrink-0";
 
-  const actionGhostBtn =
-    "inline-flex items-center gap-1.5 px-2 h-7 rounded-[3px] text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[var(--swiss-active)] active:scale-[0.97] shrink-0";
+  const iconCellBtn =
+    "h-full w-9 inline-flex items-center justify-center text-[var(--swiss-ink-secondary)] hover:bg-[var(--swiss-hover)] hover:text-[var(--swiss-ink)] transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[var(--swiss-ink-secondary)] shrink-0";
+
+  const actionCellBtn =
+    "h-full px-2.5 inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--swiss-ink)] hover:bg-[var(--swiss-hover)] transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent shrink-0";
+
+  const softAccentCellBtn =
+    "h-full px-2.5 inline-flex items-center gap-1.5 text-[12px] font-medium bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)] hover:bg-[color-mix(in_srgb,var(--swiss-accent)_16%,transparent)] transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0";
+
+  const softDangerCellBtn =
+    "h-full px-2.5 inline-flex items-center gap-1.5 text-[12px] font-medium bg-[var(--swiss-danger-soft)] text-[var(--swiss-danger-ink)] hover:bg-[color-mix(in_srgb,var(--swiss-danger)_20%,transparent)] transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0";
+
+  const rightToggleBase =
+    "swiss-toggle-btn rounded-none h-full w-9 border-l border-[var(--swiss-rule)] flex items-center justify-center cursor-pointer shrink-0";
 
   return (
     <header
       onMouseDown={handleTitlebarMouseDown}
-      className={`h-10 ${hasNativeTrafficLights ? "pl-[76px]" : "pl-2.5"} pr-0 flex items-center justify-between gap-2 border-b shrink-0 select-none`}
-      style={{
-        backgroundColor: "var(--swiss-surface)",
-        borderColor: "var(--grid-header-line)",
-      }}
+      className="shrink-0 h-9 border-b border-[var(--swiss-rule)] bg-[var(--swiss-surface)] flex items-center justify-between select-none"
     >
-      {/* 左区：品牌标 -> 打开/重载/新建 -> 关联/合并/去重/SQL/导出 -> 编辑与撤销 */}
-      <div className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
+      {/* 左区：统一 NAME / XX 满高锁标 + 按功能组贯通分隔的满高业务工具栏（设置页自动隐藏） */}
+      <div
+        className="flex items-center h-full min-w-0"
+        style={{ paddingLeft: hasNativeTrafficLights ? "70px" : "0px" }}
+      >
         <BrandLockup
-          onClick={() => setActiveModal("about")}
-          className="h-7 px-2 mr-0.5 rounded-[3px] shrink-0"
+          onClick={toggleAbout}
+          active={aboutOpen}
+          tooltip={aboutOpen ? "返回工作区" : "关于 Grid21"}
+          className="border-r border-[var(--swiss-rule)] shrink-0"
         />
 
-        <div
-          className="w-px h-4 mx-1 opacity-75 shrink-0"
-          style={{ backgroundColor: "var(--swiss-rule)" }}
-        />
-
-        <button
-          type="button"
-          onClick={() => void openLocalFilesDialog(activeSheetId)}
-          disabled={settingsOpen}
-          data-tooltip="打开本地文件"
-          data-tooltip-side="bottom"
-          className="swiss-btn-primary inline-flex items-center gap-1.5 px-2.5 h-7 rounded-[3px] text-[12px] font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0"
-        >
-          <FolderOpen className="w-3.5 h-3.5" />
-          <span>打开</span>
-        </button>
-
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveModal("reload")}
-            disabled={settingsOpen || !canReload}
-            data-tooltip="调整编码/分隔符重新加载"
-            data-tooltip-side="bottom"
-            className={iconGhostBtn}
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void createBlankSheetAction()}
-            disabled={settingsOpen}
-            data-tooltip="新建空白表"
-            data-tooltip-side="bottom"
-            className={iconGhostBtn}
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {activeSheet && (
-          <>
-            <div
-              className="w-px h-4 mx-1 opacity-75 shrink-0"
-              style={{ backgroundColor: "var(--swiss-rule)" }}
-            />
-
-            <div className="flex items-center gap-0.5 shrink-0">
+        {!subpageOpen && (
+          <div className="flex items-center h-full min-w-0 overflow-x-auto no-scrollbar">
+            {/* 文件组：打开 / 重载 / 新建 */}
+            <div className={groupDivider}>
               <button
                 type="button"
-                onClick={() => guardHeavyModalAction(activeSheet, "vlookup")}
-                disabled={settingsOpen || sheets.length < 1}
-                data-tooltip="多表关联 (VLOOKUP / JOIN)"
+                onClick={() => void openLocalFilesDialog(activeSheetId)}
+                data-tooltip="打开本地文件"
                 data-tooltip-side="bottom"
-                className={actionGhostBtn}
+                className={`${softAccentCellBtn} px-3`}
               >
-                <GitMerge className="w-3.5 h-3.5" />
-                <span>关联</span>
+                <FolderOpen className="w-3.5 h-3.5 stroke-[1.75]" />
+                <span>打开</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setActiveModal("merge")}
-                disabled={settingsOpen || sheets.length < 2}
-                data-tooltip="多表纵向合并 (UNION ALL)"
+                onClick={() => setActiveModal("reload")}
+                disabled={!ready || !canReload}
+                aria-label="重新加载"
+                data-tooltip="调整编码/分隔符重新加载"
                 data-tooltip-side="bottom"
-                className={actionGhostBtn}
+                className={iconCellBtn}
               >
-                <Layers className="w-3.5 h-3.5" />
-                <span>合并</span>
+                <RefreshCw className="w-3.5 h-3.5 stroke-[1.75]" />
               </button>
 
               <button
                 type="button"
-                onClick={() => guardHeavyModalAction(activeSheet, "dedup")}
-                disabled={settingsOpen}
-                data-tooltip="按列批量去重"
+                onClick={() => void createBlankSheetAction()}
+                aria-label="新建空白表"
+                data-tooltip="新建空白表"
                 data-tooltip-side="bottom"
-                className={actionGhostBtn}
+                className={iconCellBtn}
               >
-                <CopyMinus className="w-3.5 h-3.5" />
-                <span>去重</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSqlDrawerOpen(!sqlDrawerOpen)}
-                disabled={settingsOpen}
-                data-tooltip={sqlDrawerOpen ? "收起 SQL 工作台" : "打开 SQL 工作台"}
-                data-tooltip-side="bottom"
-                className={actionGhostBtn}
-                style={
-                  sqlDrawerOpen
-                    ? {
-                        backgroundColor: "var(--swiss-accent-soft)",
-                        color: "var(--grid-accent-ink)",
-                      }
-                    : undefined
-                }
-              >
-                <Terminal className="w-3.5 h-3.5" />
-                <span>SQL</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveModal("export")}
-                disabled={settingsOpen}
-                data-tooltip="导出当前表 (CSV / XLSX / Parquet)"
-                data-tooltip-side="bottom"
-                className={actionGhostBtn}
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>导出</span>
+                <Plus className="w-3.5 h-3.5 stroke-[1.75]" />
               </button>
             </div>
 
-            <div
-              className="w-px h-4 mx-1 opacity-75 shrink-0"
-              style={{ backgroundColor: "var(--swiss-rule)" }}
-            />
-
-            <div className="flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveModal("findReplace")}
-                disabled={settingsOpen}
-                data-tooltip="查找与替换"
-                data-tooltip-kbd="Ctrl+F"
-                data-tooltip-side="bottom"
-                className={iconGhostBtn}
-              >
-                <Search className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => requestDeleteSelectedRows(activeSheet)}
-                disabled={settingsOpen || activeSheet.visibleRows === 0}
-                data-tooltip="删除选中行"
-                data-tooltip-side="bottom"
-                className={`${iconGhostBtn} hover:text-[var(--swiss-danger)]`}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div
-              className="w-px h-4 mx-1 opacity-75 shrink-0"
-              style={{ backgroundColor: "var(--swiss-rule)" }}
-            />
-
-            <div className="flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleUndo()}
-                disabled={settingsOpen || !activeSheet.canUndo}
-                data-tooltip="撤销"
-                data-tooltip-kbd="Ctrl+Z"
-                data-tooltip-side="bottom"
-                className={iconGhostBtn}
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleRedo()}
-                disabled={settingsOpen || !activeSheet.canRedo}
-                data-tooltip="重做"
-                data-tooltip-kbd="Ctrl+Y"
-                data-tooltip-side="bottom"
-                className={iconGhostBtn}
-              >
-                <Redo2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {activeSheet.hasActiveView && (
+            {activeSheet && (
               <>
-                <div
-                  className="w-px h-4 mx-1 opacity-75 shrink-0"
-                  style={{ backgroundColor: "var(--swiss-rule)" }}
-                />
-                <button
-                  type="button"
-                  onClick={() => void extractActiveViewAction(activeSheet.sheetId)}
-                  disabled={settingsOpen}
-                  data-tooltip="提取筛选结果为新表"
-                  data-tooltip-side="bottom"
-                  className="inline-flex items-center gap-1 px-2 h-6 rounded-[3px] border text-[12px] font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 transition-colors hover:brightness-95"
-                  style={{
-                    backgroundColor: "var(--swiss-accent-soft)",
-                    borderColor: "color-mix(in srgb, var(--swiss-accent) 35%, transparent)",
-                    color: "var(--grid-accent-ink)",
-                  }}
-                >
-                  <FileOutput className="w-3.5 h-3.5" />
-                  <span>提取</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void clearActiveViewAction(activeSheet.sheetId)}
-                  disabled={settingsOpen}
-                  data-tooltip="清除当前排序与筛选"
-                  data-tooltip-side="bottom"
-                  className="inline-flex items-center gap-1 px-2 h-6 rounded-[3px] border text-[12px] font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 transition-colors hover:brightness-95"
-                  style={{
-                    backgroundColor: "var(--swiss-danger-soft)",
-                    borderColor: "color-mix(in srgb, var(--swiss-danger) 32%, transparent)",
-                    color: "var(--swiss-danger-ink)",
-                  }}
-                >
-                  <FilterX className="w-3.5 h-3.5" />
-                  <span>清除</span>
-                </button>
+                {/* 数据操作组：关联 / 合并 / 去重 / SQL / 导出 */}
+                <div className={groupDivider}>
+                  <button
+                    type="button"
+                    onClick={() => guardHeavyModalAction(activeSheet, "vlookup")}
+                    disabled={!ready || sheets.length < 1}
+                    data-tooltip="多表关联 (VLOOKUP / JOIN)"
+                    data-tooltip-side="bottom"
+                    className={actionCellBtn}
+                  >
+                    <GitMerge className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <span>关联</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal("merge")}
+                    disabled={!ready || sheets.length < 2}
+                    data-tooltip="多表纵向合并 (UNION ALL)"
+                    data-tooltip-side="bottom"
+                    className={actionCellBtn}
+                  >
+                    <Layers className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <span>合并</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => guardHeavyModalAction(activeSheet, "dedup")}
+                    data-tooltip="按列批量去重"
+                    data-tooltip-side="bottom"
+                    className={actionCellBtn}
+                  >
+                    <CopyMinus className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <span>去重</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSqlDrawerOpen(!sqlDrawerOpen)}
+                    aria-pressed={sqlDrawerOpen}
+                    data-tooltip={sqlDrawerOpen ? "收起 SQL 工作台" : "打开 SQL 工作台"}
+                    data-tooltip-side="bottom"
+                    className="swiss-toggle-btn rounded-none h-full px-2.5 inline-flex items-center gap-1.5 text-[12px] font-medium cursor-pointer shrink-0"
+                  >
+                    <Terminal className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <span>SQL</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => setActiveModal("export")}
+                    data-tooltip="导出当前表 (CSV / XLSX / Parquet)"
+                    data-tooltip-side="bottom"
+                    className={actionCellBtn}
+                  >
+                    <Download className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <span>导出</span>
+                  </button>
+                </div>
+
+                {/* 编辑组：查找替换 / 删除选中行 */}
+                <div className={groupDivider}>
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => setActiveModal("findReplace")}
+                    aria-label="查找与替换"
+                    data-tooltip="查找与替换"
+                    data-tooltip-kbd="Ctrl+F"
+                    data-tooltip-side="bottom"
+                    className={iconCellBtn}
+                  >
+                    <Search className="w-3.5 h-3.5 stroke-[1.75]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => requestDeleteSelectedRows(activeSheet)}
+                    disabled={!ready || !hasRevision || activeSheet.visibleRows === 0}
+                    aria-label="删除选中行"
+                    data-tooltip="删除选中行"
+                    data-tooltip-side="bottom"
+                    className={`${iconCellBtn} hover:text-[var(--swiss-danger)] disabled:hover:text-[var(--swiss-ink-secondary)]`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5 stroke-[1.75]" />
+                  </button>
+                </div>
+
+                {/* 历史组：撤销 / 重做 */}
+                <div className={groupDivider}>
+                  <button
+                    type="button"
+                    onClick={() => void handleUndo()}
+                    disabled={!ready || !activeSheet.canUndo}
+                    aria-label="撤销"
+                    data-tooltip="撤销"
+                    data-tooltip-kbd="Ctrl+Z"
+                    data-tooltip-side="bottom"
+                    className={iconCellBtn}
+                  >
+                    <Undo2 className="w-3.5 h-3.5 stroke-[1.75]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleRedo()}
+                    disabled={!ready || !activeSheet.canRedo}
+                    aria-label="重做"
+                    data-tooltip="重做"
+                    data-tooltip-kbd="Ctrl+Y"
+                    data-tooltip-side="bottom"
+                    className={iconCellBtn}
+                  >
+                    <Redo2 className="w-3.5 h-3.5 stroke-[1.75]" />
+                  </button>
+                </div>
+
+                {/* 筛选态动态组：提取 / 清除 */}
+                {activeSheet.hasActiveView && (
+                  <div className={groupDivider}>
+                    <button
+                      type="button"
+                      disabled={!ready}
+                      onClick={() => void extractActiveViewAction(activeSheet.sheetId)}
+                      data-tooltip="提取筛选结果为新表"
+                      data-tooltip-side="bottom"
+                      className={softAccentCellBtn}
+                    >
+                      <FileOutput className="w-3.5 h-3.5 stroke-[1.75]" />
+                      <span>提取</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!ready}
+                      onClick={() => void clearActiveViewAction(activeSheet.sheetId)}
+                      data-tooltip="清除当前排序与筛选"
+                      data-tooltip-side="bottom"
+                      className={softDangerCellBtn}
+                    >
+                      <FilterX className="w-3.5 h-3.5 stroke-[1.75]" />
+                      <span>清除</span>
+                    </button>
+                  </div>
+                )}
               </>
             )}
-          </>
+          </div>
         )}
       </div>
 
       {/* 中间拖拽留白区 */}
-      <div className="flex-1 h-full min-w-6" />
+      <div className="flex-1 h-full min-w-[24px]" />
 
-      {/* 右区：右侧栏抽屉 -> 主题 -> 设置 -> Win11 三键 */}
+      {/* 右区：大纲栏（非独立子页） -> 三态主题 -> 设置 -> 满高贴边窗口三键 */}
       <div className="flex items-center h-full shrink-0">
-        <div className="flex items-center gap-1 pr-1.5">
-          {sheets.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                if (settingsOpen) {
-                  setSettingsOpen(false);
-                  setSidebarOpen(true);
-                } else {
-                  toggleSidebar();
-                }
-              }}
-              data-tooltip={sidebarOpen && !settingsOpen ? "收起右侧大纲栏" : "展开右侧大纲栏"}
-              data-tooltip-kbd="Ctrl+B"
-              data-tooltip-side="bottom"
-              className={iconGhostBtn}
-              style={
-                sidebarOpen && !settingsOpen
-                  ? {
-                      color: "var(--swiss-ink)",
-                      backgroundColor: "var(--swiss-hover)",
-                    }
-                  : { color: "var(--swiss-ink-secondary)" }
-              }
-            >
-              <PanelRight className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          <ThemeToggleButton
-            mode={themeMode}
-            resolved={resolvedTheme}
-            onChange={setThemeMode}
-            className="w-7 h-7 rounded-[3px]"
-          />
-
+        {!subpageOpen && sheets.length > 0 && (
           <button
             type="button"
-            onClick={toggleSettings}
-            aria-label="设置"
-            aria-pressed={settingsOpen}
-            data-tooltip={settingsOpen ? "返回工作区" : "设置"}
+            onClick={toggleSidebar}
+            aria-label="右侧大纲栏"
+            aria-pressed={sidebarOpen}
+            data-tooltip={sidebarOpen ? "收起右侧大纲栏" : "展开右侧大纲栏"}
+            data-tooltip-kbd="Ctrl+B"
             data-tooltip-side="bottom"
-            className={iconGhostBtn}
-            style={
-              settingsOpen
-                ? {
-                    backgroundColor: "var(--swiss-accent-soft)",
-                    color: "var(--swiss-accent)",
-                  }
-                : { color: "var(--swiss-ink-secondary)" }
-            }
+            className={rightToggleBase}
           >
-            <Settings className="w-3.5 h-3.5" />
+            <PanelRight className="w-3.5 h-3.5 stroke-[1.75]" />
           </button>
-        </div>
+        )}
+
+        <ThemeToggleButton
+          mode={themeMode}
+          resolved={resolvedTheme}
+          onChange={setThemeMode}
+        />
+
+        <button
+          type="button"
+          onClick={toggleSettings}
+          aria-label="设置"
+          aria-pressed={settingsOpen}
+          data-tooltip={settingsOpen ? "返回工作区" : "设置"}
+          data-tooltip-side="bottom"
+          className={rightToggleBase}
+        >
+          <Settings className="w-3.5 h-3.5 stroke-[1.75]" />
+        </button>
 
         <WindowControls closeTooltip="关闭" />
       </div>

@@ -183,12 +183,6 @@ export interface MergeResult {
   elapsedMs: number;
 }
 
-export interface DedupPreviewResult {
-  totalRows: number;
-  duplicateRows: number;
-  remainingRows: number;
-}
-
 export interface DedupRequest {
   sheetId: string;
   keyColIds: string[];
@@ -215,6 +209,13 @@ export interface AutofillRequest {
   targetEndRow: number | null;
   forceIncrement: boolean;
   formulaExpr: string | null;
+}
+
+export interface ApplyColumnFormulaRequest {
+  expectedRevision: number;
+  sheetId: string;
+  colId: string;
+  formulaExpr: string;
 }
 
 export interface AutofillResult {
@@ -253,24 +254,6 @@ export interface ExportResult {
   outputFiles: string[];
   exportedRows: number;
   elapsedMs: number;
-}
-
-export interface ExportTemplateField extends ExportFieldConfig {
-  sourceName?: string;
-}
-
-export interface ExportTemplate {
-  id: string;
-  name: string;
-  format: "csv" | "xlsx" | "parquet";
-  delimiter: string;
-  encoding: "utf8-bom" | "utf8" | "gb18030";
-  quoteAll: boolean;
-  nullRepr: string;
-  xlsxSplitMode: "sheets" | "files";
-  xlsxChunkRows: number;
-  parquetCompression: "snappy" | "zstd";
-  fields: ExportTemplateField[];
 }
 
 export interface SqlSnippet {

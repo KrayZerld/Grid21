@@ -1,16 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { mapTemplateFields } from "./exportTemplate";
+import React, { useMemo, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { ArrowDown, ArrowUp, BookmarkPlus, Trash2 } from "lucide-react";
 import { api } from "../../api/tauri";
-import { ModalShell } from "../../shell";
+import { ModalShell, SwissSelect } from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import {
   formatError,
   type ExportConfig,
   type ExportFieldConfig,
-  type ExportTemplate,
 } from "../../types/grid";
+import { ModalFieldPicker } from "./ModalFieldPicker";
+import { resolveParquetNames } from "./parquetNames";
 
 export const ExportModal: React.FC = () => {
   const sheet = useWorkspaceStore((s) =>
@@ -30,95 +29,33 @@ export const ExportModal: React.FC = () => {
   const [xlsxChunkRows, setXlsxChunkRows] = useState(1_000_000);
   const [parquetCompression, setParquetCompression] = useState<"snappy" | "zstd">("snappy");
 
-  const [fields, setFields] = useState<ExportFieldConfig[]>(() =>
-    (sheet?.columns ?? []).map((c) => ({
-      colId: c.colId,
-      outputName: c.name,
-      included: true,
-      forceText: false,
-      dateFormat: null,
-      decimalPlaces: null,
-    }))
+  const [selectedColIds, setSelectedColIds] = useState<Set<string>>(
+    () => new Set((sheet?.columns ?? []).map((c) => c.colId))
   );
-
-  const [templates, setTemplates] = useState<ExportTemplate[]>([]);
-  const [templateNotice, setTemplateNotice] = useState("");
-  const byId = useMemo(() => new Map(sheet?.columns.map((c) => [c.colId, c])), [sheet?.columns]);
-  const [tplName, setTplName] = useState("");
+  const [colSearch, setColSearch] = useState("");
   const [exporting, setExporting] = useState(false);
-  const selectAllRef = useRef<HTMLInputElement>(null);
 
-  const includedCount = fields.filter((f) => f.included).length;
-  const allIncluded = fields.length > 0 && includedCount === fields.length;
-  const someIncluded = includedCount > 0 && includedCount < fields.length;
-
-  useEffect(() => {
-    if (selectAllRef.current) {
-      selectAllRef.current.indeterminate = someIncluded;
-    }
-  }, [someIncluded]);
-
-  useEffect(() => {
-    api
-      .loadExportTemplates()
-      .then(setTemplates)
-      .catch(() => {});
-  }, []);
+  const fieldItems = useMemo(
+    () =>
+      (sheet?.columns ?? []).map((c) => ({
+        id: c.colId,
+        name: c.name,
+        dataType: c.dataType,
+      })),
+    [sheet]
+  );
 
   if (!sheet) return null;
 
-  const moveField = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= fields.length) return;
-    setFields((prev) => {
-      const next = [...prev];
-      const [item] = next.splice(idx, 1);
-      next.splice(target, 0, item);
+  const includedCount = sheet.columns.filter((c) => selectedColIds.has(c.colId)).length;
+
+  const toggleCol = (colId: string) => {
+    setSelectedColIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(colId)) next.delete(colId);
+      else next.add(colId);
       return next;
     });
-  };
-
-  const applyTemplate = (tpl: ExportTemplate) => {
-    setFormat(tpl.format);
-    setDelimiter(tpl.delimiter);
-    setEncoding(tpl.encoding);
-    setQuoteAll(tpl.quoteAll);
-    setNullRepr(tpl.nullRepr);
-    setXlsxSplitMode(tpl.xlsxSplitMode);
-    setXlsxChunkRows(tpl.xlsxChunkRows);
-    setParquetCompression(tpl.parquetCompression);
-    const result = mapTemplateFields(sheet.columns, tpl.fields);
-    setFields(result.fields);
-    const notices: string[] = [];
-    if (result.legacy) notices.push("旧模板仅按导出名匹配，请核对源列");
-    if (result.unmatched) notices.push(`${result.unmatched} 个模板字段无法唯一匹配`);
-    if (result.excluded) notices.push(`${result.excluded} 个未匹配列已取消勾选`);
-    setTemplateNotice(notices.join("，"));
-    if (!notices.length) pushToast("info", `已套用导出模板「${tpl.name}」`);
-  };
-
-  const handleSaveTemplate = async () => {
-    const name = tplName.trim() || `导出模板_${templates.length + 1}`;
-    try {
-      const updated = await api.saveExportTemplate({
-        id: `tpl_${Date.now()}`,
-        name,
-        format,
-        delimiter,
-        encoding,
-        quoteAll,
-        nullRepr,
-        xlsxSplitMode,
-        xlsxChunkRows,
-        parquetCompression,
-        fields: fields.map((f) => ({ ...f, sourceName: byId.get(f.colId)?.name })),
-      });
-      setTemplates(updated);
-      setTplName("");
-      pushToast("success", `已保存导出模板「${name}」`);
-    } catch (e) {
-      pushToast("error", formatError(e).message);
-    }
   };
 
   const handleExport = async () => {
@@ -141,13 +78,21 @@ export const ExportModal: React.FC = () => {
       return;
     }
 
-    const normalizedChunkRows = Math.max(1, Math.min(1_048_500, Math.floor(xlsxChunkRows || 1_000_000)));
-    const normalizedFields = fields.map((f) => ({
-      ...f,
-      decimalPlaces:
-        f.decimalPlaces !== null && Number.isFinite(f.decimalPlaces)
-          ? Math.max(0, Math.min(12, Math.trunc(f.decimalPlaces)))
-          : null,
+    const normalizedChunkRows = Math.max(
+      1,
+      Math.min(1_048_500, Math.floor(xlsxChunkRows || 1_000_000))
+    );
+    const selected = sheet.columns.filter((c) => selectedColIds.has(c.colId));
+    const names = selected.map((c) => c.name);
+    const outputNames = format === "parquet" ? resolveParquetNames(names) : names;
+    const renamed = outputNames.filter((name, i) => name !== names[i]).length;
+    const normalizedFields: ExportFieldConfig[] = selected.map((c, i) => ({
+      colId: c.colId,
+      outputName: outputNames[i],
+      included: true,
+      forceText: false,
+      dateFormat: null,
+      decimalPlaces: null,
     }));
 
     try {
@@ -169,7 +114,7 @@ export const ExportModal: React.FC = () => {
         "success",
         `导出成功：共 ${res.exportedRows.toLocaleString()} 行，生成 ${res.outputFiles.length} 个文件（${res.elapsedMs.toFixed(
           0
-        )} ms）`
+        )} ms）` + (renamed ? `。Parquet 已为 ${renamed} 个重名字段自动添加数字后缀` : "")
       );
       useWorkspaceStore.getState().closeModalIfCurrent(instance);
     } catch (e) {
@@ -190,57 +135,8 @@ export const ExportModal: React.FC = () => {
     >
       <div className="flex flex-col max-h-[calc(100vh-5rem)]">
         <div inert={exporting} className="p-5 space-y-4 overflow-y-auto text-[13px]">
-          <p className="truncate font-medium">工作表 · {sheet.alias}</p>
-          {/* 模板快捷栏 */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium opacity-85">导出模板</span>
-            {templates.map((t) => (
-              <div
-                key={t.id}
-                className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-[4px] border text-xs cursor-pointer hover:bg-[var(--swiss-hover)]"
-                style={{
-                  backgroundColor: "var(--swiss-bg)",
-                  borderColor: "var(--swiss-rule)",
-                }}
-                onClick={() => applyTemplate(t)}
-              >
-                <span>{t.name}</span>
-                <button
-                  onClick={async (e) => {
-                    e.stopPropagation();
-                    try {
-                      setTemplates(await api.deleteExportTemplate(t.id));
-                    } catch (err) {
-                      pushToast("error", formatError(err).message);
-                    }
-                  }}
-                  className="opacity-60 hover:text-red-500 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-            <div className="flex items-center gap-1.5 ml-auto">
-              <input
-                value={tplName}
-                onChange={(e) => setTplName(e.target.value)}
-                placeholder="新模板名称"
-                className="swiss-field w-36 h-7.5 rounded-[3px] px-2.5 text-xs"
-              />
-              <button
-                onClick={handleSaveTemplate}
-                data-tooltip="存为模板"
-                data-tooltip-side="top"
-                className="swiss-btn-secondary w-7.5 h-7.5 rounded-[3px] inline-flex items-center justify-center cursor-pointer"
-              >
-                <BookmarkPlus className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
+          <p className="truncate font-medium">表 · {sheet.alias}</p>
 
-          {templateNotice && (
-            <p role="status" className="text-xs leading-relaxed">{templateNotice}</p>
-          )}
           {/* 格式与导出范围 */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -253,20 +149,13 @@ export const ExportModal: React.FC = () => {
                 ].map((f) => (
                   <button
                     key={f.id}
+                    type="button"
                     onClick={() => setFormat(f.id as ExportConfig["format"])}
-                    className="h-8.5 rounded-[4px] border text-xs font-medium cursor-pointer transition-colors"
-                    style={{
-                      borderColor:
-                        format === f.id ? "var(--swiss-accent)" : "var(--swiss-rule)",
-                      backgroundColor:
-                        format === f.id
-                          ? "var(--swiss-accent-soft)"
-                          : "var(--swiss-bg)",
-                      color:
-                        format === f.id
-                          ? "var(--grid-accent-ink)"
-                          : "var(--swiss-ink)",
-                    }}
+                    className={`h-8.5 rounded-[4px] border text-xs font-medium cursor-pointer transition-colors ${
+                      format === f.id
+                        ? "border-[var(--swiss-accent)] bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)]"
+                        : "border-[var(--swiss-rule)] bg-[var(--swiss-bg)] text-[var(--swiss-ink)] hover:bg-[var(--swiss-hover)]"
+                    }`}
                   >
                     {f.label}
                   </button>
@@ -275,64 +164,69 @@ export const ExportModal: React.FC = () => {
             </div>
 
             {sheet.hasActiveView && (
-              <label className="space-y-1.5">
+              <div className="space-y-1.5">
                 <div className="font-medium opacity-85">导出范围</div>
-                <select
+                <SwissSelect
+                  ariaLabel="导出范围"
                   value={useActiveView ? "view" : "all"}
-                  onChange={(e) => setUseActiveView(e.target.value === "view")}
-                  className="swiss-field w-full h-8.5 rounded-[3px] px-2.5 text-[13px]"
-                >
-                  <option value="view">当前筛选视图 ({sheet.visibleRows.toLocaleString()} 行)</option>
-                  <option value="all">完整表 ({sheet.totalRows.toLocaleString()} 行)</option>
-                </select>
-              </label>
+                  onChange={(val) => setUseActiveView(val === "view")}
+                  options={[
+                    { value: "view", label: `当前筛选视图 (${sheet.visibleRows.toLocaleString()} 行)` },
+                    { value: "all", label: `完整表 (${sheet.totalRows.toLocaleString()} 行)` },
+                  ]}
+                  disabled={exporting}
+                  className="w-full"
+                />
+              </div>
             )}
           </div>
 
           {/* 格式专属定制项 */}
           {format === "csv" && (
-            <div
-              className="grid grid-cols-4 gap-3 p-3.5 rounded-[5px] border"
-              style={{
-                backgroundColor: "var(--swiss-surface-alt)",
-                borderColor: "var(--swiss-rule)",
-              }}
-            >
-              <label className="space-y-1.5">
+            <div className="grid grid-cols-4 gap-3 p-3.5 rounded-[4px] border border-[var(--swiss-rule)] bg-[var(--swiss-surface-alt)]">
+              <div className="space-y-1.5">
                 <div className="text-xs opacity-80">分隔符</div>
-                <select
+                <SwissSelect
+                  ariaLabel="分隔符"
+                  size="sm"
                   value={delimiter}
-                  onChange={(e) => setDelimiter(e.target.value)}
-                  className="swiss-field w-full h-8 rounded-[3px] px-2 text-xs"
-                >
-                  <option value=",">逗号 (,)</option>
-                  <option value={"\t"}>制表符 (\t)</option>
-                  <option value="|">竖线 (|)</option>
-                  <option value=";">分号 (;)</option>
-                </select>
-              </label>
-              <label className="space-y-1.5">
+                  onChange={setDelimiter}
+                  options={[
+                    { value: ",", label: "逗号 (,)" },
+                    { value: "\t", label: "制表符 (\\t)" },
+                    { value: "|", label: "竖线 (|)" },
+                    { value: ";", label: "分号 (;)" },
+                  ]}
+                  disabled={exporting}
+                  className="w-full"
+                />
+              </div>
+              <div className="space-y-1.5">
                 <div className="text-xs opacity-80">字符编码</div>
-                <select
+                <SwissSelect
+                  ariaLabel="字符编码"
+                  size="sm"
                   value={encoding}
-                  onChange={(e) => setEncoding(e.target.value as ExportConfig["encoding"])}
-                  className="swiss-field w-full h-8 rounded-[3px] px-2 text-xs"
-                >
-                  <option value="utf8-bom">UTF-8 BOM</option>
-                  <option value="utf8">UTF-8</option>
-                  <option value="gb18030">GB18030 / GBK</option>
-                </select>
-              </label>
+                  onChange={setEncoding}
+                  options={[
+                    { value: "utf8-bom" as const, label: "UTF-8 BOM" },
+                    { value: "utf8" as const, label: "UTF-8" },
+                    { value: "gb18030" as const, label: "GB18030 / GBK" },
+                  ]}
+                  disabled={exporting}
+                  className="w-full"
+                />
+              </div>
               <label className="space-y-1.5">
                 <div className="text-xs opacity-80">空值显示</div>
                 <input
                   value={nullRepr}
                   onChange={(e) => setNullRepr(e.target.value)}
                   placeholder='默认 ""'
-                  className="swiss-field w-full h-8 rounded-[3px] px-2 text-xs"
+                  className="swiss-field w-full h-7 rounded-[3px] px-2 text-xs"
                 />
               </label>
-              <label className="flex items-end pb-1.5 gap-2 cursor-pointer text-xs">
+              <label className="flex items-end pb-1 gap-2 cursor-pointer text-xs">
                 <input
                   type="checkbox"
                   checked={quoteAll}
@@ -344,24 +238,22 @@ export const ExportModal: React.FC = () => {
           )}
 
           {format === "xlsx" && (
-            <div
-              className="grid grid-cols-2 gap-3 p-3.5 rounded-[5px] border"
-              style={{
-                backgroundColor: "var(--swiss-surface-alt)",
-                borderColor: "var(--swiss-rule)",
-              }}
-            >
-              <label className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-3 p-3.5 rounded-[4px] border border-[var(--swiss-rule)] bg-[var(--swiss-surface-alt)]">
+              <div className="space-y-1.5">
                 <div className="text-xs opacity-80">分片模式</div>
-                <select
+                <SwissSelect
+                  ariaLabel="分片模式"
+                  size="sm"
                   value={xlsxSplitMode}
-                  onChange={(e) => setXlsxSplitMode(e.target.value as "sheets" | "files")}
-                  className="swiss-field w-full h-8 rounded-[3px] px-2.5 text-xs"
-                >
-                  <option value="files">拆分为多个文件</option>
-                  <option value="sheets">拆分为多个表</option>
-                </select>
-              </label>
+                  onChange={setXlsxSplitMode}
+                  options={[
+                    { value: "files" as const, label: "拆分为多个文件" },
+                    { value: "sheets" as const, label: "拆分为多个表" },
+                  ]}
+                  disabled={exporting}
+                  className="w-full"
+                />
+              </div>
               <label className="space-y-1.5">
                 <div className="text-xs opacity-80">单分片最大行数</div>
                 <input
@@ -382,231 +274,42 @@ export const ExportModal: React.FC = () => {
                   }}
                   min={1}
                   max={1048500}
-                  className="swiss-field w-full h-8 rounded-[3px] px-2.5 text-xs"
+                  className="swiss-field w-full h-7 rounded-[3px] px-2.5 text-xs font-mono tabular-nums"
                 />
               </label>
-              {xlsxSplitMode === "files" && (
-                <p className="col-span-2 text-xs opacity-80">
-                  超出单文件行数时，文件名会加上 _part1、_part2 等后缀。已有同名分片时停止导出，保留原文件。
-                </p>
-              )}
             </div>
           )}
 
           {format === "parquet" && (
-            <div
-              className="p-3.5 rounded-[5px] border flex items-center gap-4 text-xs"
-              style={{
-                backgroundColor: "var(--swiss-surface-alt)",
-                borderColor: "var(--swiss-rule)",
-              }}
-            >
-              <span className="font-medium opacity-85">压缩算法</span>
-              {(["snappy", "zstd"] as const).map((comp) => (
-                <label key={comp} className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    checked={parquetCompression === comp}
-                    onChange={() => setParquetCompression(comp)}
-                  />
-                  <span className="uppercase">{comp}</span>
-                </label>
-              ))}
+            <div className="p-3.5 rounded-[4px] border border-[var(--swiss-rule)] bg-[var(--swiss-surface-alt)] space-y-1.5 text-xs">
+              <div className="text-xs opacity-80">压缩算法</div>
+              <div className="h-8 flex items-center gap-4">
+                {(["snappy", "zstd"] as const).map((comp) => (
+                  <label key={comp} className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={parquetCompression === comp}
+                      onChange={() => setParquetCompression(comp)}
+                    />
+                    <span className="uppercase">{comp}</span>
+                  </label>
+                ))}
+              </div>
             </div>
           )}
 
           {/* 导出字段 */}
-          <div className="space-y-1.5">
-            <div className="font-medium opacity-85">导出字段</div>
-            <div
-              className="max-h-56 overflow-y-auto rounded-[5px] border"
-              style={{
-                backgroundColor: "var(--swiss-bg)",
-                borderColor: "var(--swiss-rule)",
-              }}
-            >
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="sticky top-0 z-20">
-                  <tr
-                    className="border-b"
-                    style={{
-                      backgroundColor: "var(--swiss-hover)",
-                      borderColor: "var(--grid-line)",
-                      color: "var(--swiss-ink-secondary)",
-                    }}
-                  >
-                    <th
-                      className="p-2 w-9 text-center"
-                      style={{ backgroundColor: "var(--swiss-hover)" }}
-                    >
-                      <input
-                        ref={selectAllRef}
-                        type="checkbox"
-                        checked={allIncluded}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setFields((prev) => prev.map((item) => ({ ...item, included: checked })));
-                        }}
-                        aria-label="全选或取消全选导出字段"
-                      />
-                    </th>
-                    <th
-                      className="p-2 w-14"
-                      style={{ backgroundColor: "var(--swiss-hover)" }}
-                    >
-                      顺序
-                    </th>
-                    <th
-                      className="p-2"
-                      style={{ backgroundColor: "var(--swiss-hover)" }}
-                    >
-                      导出列名
-                    </th>
-                    {format === "xlsx" && (
-                      <th
-                        className="p-2 w-24 text-center"
-                        style={{ backgroundColor: "var(--swiss-hover)" }}
-                      >
-                        纯文本
-                      </th>
-                    )}
-                    <th
-                      className="p-2 w-32"
-                      style={{ backgroundColor: "var(--swiss-hover)" }}
-                    >
-                      日期格式
-                    </th>
-                    <th
-                      className="p-2 w-20"
-                      data-tooltip="小数位只用于数值列。Excel 纯文本列保留原始值，忽略小数位和日期格式。"
-                      style={{ backgroundColor: "var(--swiss-hover)" }}
-                    >
-                      小数位
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {fields.map((f, idx) => (
-                    <tr
-                      key={f.colId}
-                      className="border-b last:border-b-0"
-                      style={{ borderColor: "var(--grid-line)" }}
-                    >
-                      <td className="p-1.5 text-center">
-                        <input
-                          type="checkbox"
-                          checked={f.included}
-                          onChange={(e) =>
-                            setFields((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, included: e.target.checked } : item
-                              )
-                            )
-                          }
-                        />
-                      </td>
-                      <td className="p-1.5">
-                        <div className="flex gap-0.5">
-                          <button
-                            onClick={() => moveField(idx, -1)}
-                            className="p-1 rounded hover:bg-[var(--swiss-hover)] cursor-pointer"
-                          >
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => moveField(idx, 1)}
-                            className="p-1 rounded hover:bg-[var(--swiss-hover)] cursor-pointer"
-                          >
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                      <td className="p-1.5">
-                        <div className="truncate text-[11px] opacity-75" title={byId.get(f.colId)?.name}>
-                          源列 · {byId.get(f.colId)?.name}
-                        </div>
-                        <input
-                          value={f.outputName}
-                          onChange={(e) =>
-                            setFields((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, outputName: e.target.value } : item
-                              )
-                            )
-                          }
-                          className="swiss-field w-full h-7 rounded px-2 text-xs"
-                        />
-                      </td>
-                      {format === "xlsx" && (
-                        <td className="p-1.5 text-center">
-                          <input
-                            type="checkbox"
-                            checked={f.forceText}
-                            onChange={(e) =>
-                              setFields((prev) =>
-                                prev.map((item, i) =>
-                                  i === idx ? { ...item, forceText: e.target.checked } : item
-                                )
-                              )
-                            }
-                            title="按原始文本导出，忽略小数位和日期格式"
-                          />
-                        </td>
-                      )}
-                      <td className="p-1.5">
-                        <input
-                          value={f.dateFormat ?? ""}
-                          disabled={format === "xlsx" && f.forceText}
-                          onChange={(e) =>
-                            setFields((prev) =>
-                              prev.map((item, i) =>
-                                i === idx
-                                  ? { ...item, dateFormat: e.target.value || null }
-                                  : item
-                              )
-                            )
-                          }
-                          placeholder="%Y-%m-%d"
-                          className="swiss-field w-full h-7 rounded px-2 font-mono text-xs"
-                        />
-                      </td>
-                      <td className="p-1.5">
-                        <input
-                          type="number"
-                          min={0}
-                          max={12}
-                          step={1}
-                          value={f.decimalPlaces ?? ""}
-                          disabled={(format === "xlsx" && f.forceText) ||
-                            !["BIGINT", "DOUBLE"].includes(byId.get(f.colId)?.dataType ?? "")}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            const parsed = raw === "" ? null : Number(raw);
-                            const normalized =
-                              parsed !== null && Number.isFinite(parsed)
-                                ? Math.max(0, Math.min(12, Math.trunc(parsed)))
-                                : null;
-                            setFields((prev) =>
-                              prev.map((item, i) =>
-                                i === idx
-                                  ? {
-                                      ...item,
-                                      decimalPlaces: normalized,
-                                    }
-                                  : item
-                              )
-                            );
-                          }}
-                          placeholder="-"
-                          className="swiss-field w-full h-7 rounded px-2 text-xs"
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <ModalFieldPicker
+            label="导出字段"
+            items={fieldItems}
+            selectedIds={selectedColIds}
+            search={colSearch}
+            onSearchChange={setColSearch}
+            onToggle={toggleCol}
+            onSelectAll={() => setSelectedColIds(new Set(sheet.columns.map((c) => c.colId)))}
+            onClearAll={() => setSelectedColIds(new Set())}
+            disabled={exporting}
+          />
         </div>
 
         <div
@@ -614,6 +317,7 @@ export const ExportModal: React.FC = () => {
           style={{ borderColor: "var(--swiss-rule)" }}
         >
           <button
+            type="button"
             disabled={exporting}
             onClick={() => setActiveModal(null)}
             className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer"
@@ -621,6 +325,7 @@ export const ExportModal: React.FC = () => {
             取消
           </button>
           <button
+            type="button"
             onClick={handleExport}
             disabled={exporting || includedCount === 0}
             className="swiss-btn-primary px-4 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer disabled:opacity-50"

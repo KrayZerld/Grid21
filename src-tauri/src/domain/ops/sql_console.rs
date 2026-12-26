@@ -412,7 +412,8 @@ pub fn validate_readonly_sql(raw_sql: &str) -> GridResult<String> {
             };
         if !allow_show_table {
             return Err(GridError::SqlReadOnlyViolation(
-                "安全限制：SHOW 仅支持查看单张工作表结构（如 SHOW \"表名\"），禁止枚举系统与内部物理表".into(),
+                "安全限制：SHOW 仅支持查看单张表结构（如 SHOW \"表名\"），禁止枚举系统与内部物理表"
+                    .into(),
             ));
         }
     }

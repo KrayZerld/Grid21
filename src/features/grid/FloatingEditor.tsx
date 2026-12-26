@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { isFormulaInput } from "./cellEditing";
 
 interface FloatingEditorProps {
   x: number;
@@ -7,7 +8,7 @@ interface FloatingEditorProps {
   height: number;
   value: string;
   onChange: (val: string) => void;
-  onCommit: (moveDir: "down" | "right" | "none") => void;
+  onCommit: (moveDir: "down" | "right" | "none", explicitSubmit?: boolean) => void;
   onCancel: () => void;
 }
 
@@ -36,16 +37,26 @@ export const FloatingEditor: React.FC<FloatingEditorProps> = ({
       ref={inputRef}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      onBlur={() => onCommit("none")}
+      onBlur={() => {
+        if (isFormulaInput(value)) {
+          onCancel();
+        } else {
+          onCommit("none", false);
+        }
+      }}
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter") {
           e.preventDefault();
-          onCommit("down");
+          onCommit("down", true);
         } else if (e.key === "Tab") {
           e.preventDefault();
-          onCommit("right");
+          if (isFormulaInput(value)) {
+            onCancel();
+          } else {
+            onCommit("right", false);
+          }
         } else if (e.key === "Escape") {
           e.preventDefault();
           onCancel();

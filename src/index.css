@@ -76,6 +76,17 @@
   --grid-badge-bool-fg: #e5a956;
 }
 
+/* 品牌松石绿文本选区高亮 */
+::selection {
+  background-color: rgba(31, 138, 112, 0.18);
+  color: var(--swiss-ink);
+}
+
+:root[data-theme="dark"] ::selection {
+  background-color: rgba(69, 196, 165, 0.24);
+  color: var(--swiss-ink);
+}
+
 /* Monaco SQL 浮层（补全联想 / 悬停提示）：低于 overlayStack (51-109) 且穿透抽屉 */
 .monaco-editor .overflowingContentWidgets {
   z-index: 45 !important;

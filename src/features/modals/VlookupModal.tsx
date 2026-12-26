@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { Plus, Search, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { api } from "../../api/tauri";
-import { ModalShell } from "../../shell";
+import { ModalShell, SwissSelect } from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import {
   formatError,
@@ -9,6 +9,7 @@ import {
   type JoinKeyPair,
   type JoinRequest,
 } from "../../types/grid";
+import { ModalFieldPicker } from "./ModalFieldPicker";
 
 interface KeyPairRow extends JoinKeyPair {
   uid: number;
@@ -44,7 +45,7 @@ export const VlookupModal: React.FC = () => {
       rightColId: rightSheet?.columns[0]?.colId ?? "",
     },
   ]);
-  const [bringCols, setBringCols] = useState<Record<string, string>>({});
+  const [selectedBringIds, setSelectedBringIds] = useState<Set<string>>(() => new Set());
   const [running, setRunning] = useState(false);
 
   const hasTypeMismatch = useMemo(() => {
@@ -56,37 +57,36 @@ export const VlookupModal: React.FC = () => {
     });
   }, [keys, leftSheet, rightSheet]);
 
-  const filteredRightCols = useMemo(() => {
-    const cols = rightSheet?.columns ?? [];
-    const q = bringSearch.trim().toLowerCase();
-    if (!q) return cols;
-    return cols.filter((c) => c.name.toLowerCase().includes(q));
-  }, [rightSheet, bringSearch]);
+  const rightFieldItems = useMemo(
+    () =>
+      (rightSheet?.columns ?? []).map((c) => ({
+        id: c.colId,
+        name: c.name,
+        dataType: c.dataType,
+      })),
+    [rightSheet]
+  );
 
-  const toggleBring = (colId: string, defaultName: string) => {
-    setBringCols((prev) => {
-      const next = { ...prev };
-      if (colId in next) delete next[colId];
-      else next[colId] = defaultName;
+  const toggleBring = (colId: string) => {
+    setSelectedBringIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(colId)) next.delete(colId);
+      else next.add(colId);
       return next;
     });
   };
 
   const selectAllBring = () => {
     if (!rightSheet) return;
-    const next: Record<string, string> = {};
-    for (const c of rightSheet.columns) {
-      next[c.colId] = bringCols[c.colId] ?? c.name;
-    }
-    setBringCols(next);
+    setSelectedBringIds(new Set(rightSheet.columns.map((c) => c.colId)));
   };
 
   const handleRun = async () => {
-    const selectedBring: JoinBringCol[] = Object.entries(bringCols).map(
-      ([rightColId, outputName]) => ({ rightColId, outputName })
-    );
+    const selectedBring: JoinBringCol[] = (rightSheet?.columns ?? [])
+      .filter((c) => selectedBringIds.has(c.colId))
+      .map((c) => ({ rightColId: c.colId, outputName: c.name }));
     if (selectedBring.length === 0) {
-      pushToast("warning", "请至少勾选一列返回列");
+      pushToast("warning", "请至少勾选一个输出字段");
       return;
     }
     setRunning(true);
@@ -116,8 +116,6 @@ export const VlookupModal: React.FC = () => {
     }
   };
 
-  const selectedCount = Object.keys(bringCols).length;
-
   return (
     <ModalShell
       open
@@ -131,12 +129,12 @@ export const VlookupModal: React.FC = () => {
         <div className="p-5 space-y-4 overflow-y-auto text-[13px]">
           {/* 选择左右表 */}
           <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1.5">
+            <div className="space-y-1.5">
               <div className="font-medium opacity-85">主表（左表）</div>
-              <select
+              <SwissSelect
+                ariaLabel="主表（左表）"
                 value={leftId}
-                onChange={(e) => {
-                  const id = e.target.value;
+                onChange={(id) => {
                   setLeftId(id);
                   const ls = sheets.find((s) => s.sheetId === id);
                   setKeys([
@@ -147,24 +145,20 @@ export const VlookupModal: React.FC = () => {
                     },
                   ]);
                 }}
-                className="swiss-field w-full h-8.5 rounded-[3px] px-2.5 text-[13px]"
-              >
-                {sheets.map((s) => (
-                  <option key={s.sheetId} value={s.sheetId}>
-                    {s.alias}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={sheets.map((s) => ({ value: s.sheetId, label: s.alias }))}
+                disabled={running}
+                className="w-full"
+              />
+            </div>
 
-            <label className="space-y-1.5">
+            <div className="space-y-1.5">
               <div className="font-medium opacity-85">查找表（右表）</div>
-              <select
+              <SwissSelect
+                ariaLabel="查找表（右表）"
                 value={rightId}
-                onChange={(e) => {
-                  const id = e.target.value;
+                onChange={(id) => {
                   setRightId(id);
-                  setBringCols({});
+                  setSelectedBringIds(new Set());
                   setBringSearch("");
                   const rs = sheets.find((s) => s.sheetId === id);
                   setKeys([
@@ -175,15 +169,11 @@ export const VlookupModal: React.FC = () => {
                     },
                   ]);
                 }}
-                className="swiss-field w-full h-8.5 rounded-[3px] px-2.5 text-[13px]"
-              >
-                {sheets.map((s) => (
-                  <option key={s.sheetId} value={s.sheetId}>
-                    {s.alias}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={sheets.map((s) => ({ value: s.sheetId, label: s.alias }))}
+                disabled={running}
+                className="w-full"
+              />
+            </div>
           </div>
 
           {/* 关联模式 */}
@@ -199,6 +189,7 @@ export const VlookupModal: React.FC = () => {
               ].map((m) => (
                 <button
                   key={m.id}
+                  type="button"
                   onClick={() => {
                     const nextMode = m.id as JoinRequest["mode"];
                     setMode(nextMode);
@@ -206,19 +197,11 @@ export const VlookupModal: React.FC = () => {
                       setOutputMode("new_sheet");
                     }
                   }}
-                  className="px-3 h-8 rounded-[4px] border cursor-pointer text-xs font-medium transition-colors"
-                  style={{
-                    borderColor:
-                      mode === m.id ? "var(--swiss-accent)" : "var(--swiss-rule)",
-                    backgroundColor:
-                      mode === m.id
-                        ? "var(--swiss-accent-soft)"
-                        : "var(--swiss-bg)",
-                    color:
-                      mode === m.id
-                        ? "var(--grid-accent-ink)"
-                        : "var(--swiss-ink)",
-                  }}
+                  className={`px-3 h-8 rounded-[3px] border cursor-pointer text-xs font-medium transition-colors ${
+                    mode === m.id
+                      ? "border-[var(--swiss-accent)] bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)]"
+                      : "border-[var(--swiss-rule)] bg-[var(--swiss-bg)] text-[var(--swiss-ink)] hover:bg-[var(--swiss-hover)]"
+                  }`}
                 >
                   {m.label}
                 </button>
@@ -250,45 +233,47 @@ export const VlookupModal: React.FC = () => {
             </div>
             {keys.map((k) => (
               <div key={k.uid} className="flex items-center gap-2">
-                <select
+                <SwissSelect
+                  ariaLabel="左表关联列"
                   value={k.leftColId}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setKeys((prev) =>
                       prev.map((item) =>
-                        item.uid === k.uid ? { ...item, leftColId: e.target.value } : item
+                        item.uid === k.uid ? { ...item, leftColId: val } : item
                       )
                     )
                   }
-                  className="swiss-field flex-1 min-w-0 h-8.5 rounded-[3px] px-2.5 text-[13px]"
-                >
-                  {leftSheet?.columns.map((c) => (
-                    <option key={c.colId} value={c.colId}>
-                      {c.name} [{c.dataType}]
-                    </option>
-                  ))}
-                </select>
+                  options={(leftSheet?.columns ?? []).map((c) => ({
+                    value: c.colId,
+                    label: `${c.name} [${c.dataType}]`,
+                  }))}
+                  disabled={running}
+                  className="flex-1 min-w-0"
+                />
                 <span className="font-mono font-bold opacity-60">=</span>
-                <select
+                <SwissSelect
+                  ariaLabel="右表关联列"
                   value={k.rightColId}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setKeys((prev) =>
                       prev.map((item) =>
-                        item.uid === k.uid ? { ...item, rightColId: e.target.value } : item
+                        item.uid === k.uid ? { ...item, rightColId: val } : item
                       )
                     )
                   }
-                  className="swiss-field flex-1 min-w-0 h-8.5 rounded-[3px] px-2.5 text-[13px]"
-                >
-                  {rightSheet?.columns.map((c) => (
-                    <option key={c.colId} value={c.colId}>
-                      {c.name} [{c.dataType}]
-                    </option>
-                  ))}
-                </select>
+                  options={(rightSheet?.columns ?? []).map((c) => ({
+                    value: c.colId,
+                    label: `${c.name} [${c.dataType}]`,
+                  }))}
+                  disabled={running}
+                  className="flex-1 min-w-0"
+                />
                 {keys.length > 1 && (
                   <button
+                    type="button"
+                    aria-label="删除关联键"
                     onClick={() => setKeys((prev) => prev.filter((item) => item.uid !== k.uid))}
-                    className="w-8 h-8 rounded-[4px] flex items-center justify-center hover:text-[var(--swiss-danger)] hover:bg-[var(--swiss-active)] cursor-pointer shrink-0"
+                    className="w-8 h-8 rounded-[3px] flex items-center justify-center hover:text-[var(--swiss-danger)] hover:bg-[var(--swiss-active)] cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -310,104 +295,39 @@ export const VlookupModal: React.FC = () => {
             </label>
           </div>
 
-          {/* 返回列（支持搜索、全选/清空、双列网格与重命名） */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium opacity-85">
-                返回列
-                <span className="ml-1.5 text-xs font-mono opacity-55">
-                  ({selectedCount}/{rightSheet?.columns.length ?? 0})
-                </span>
-              </span>
-              <div className="flex items-center gap-2">
-                {(rightSheet?.columns.length ?? 0) > 8 && (
-                  <div className="relative flex items-center">
-                    <Search className="w-3.5 h-3.5 opacity-50 absolute left-2 pointer-events-none" />
-                    <input
-                      value={bringSearch}
-                      onChange={(e) => setBringSearch(e.target.value)}
-                      placeholder="筛选列..."
-                      className="swiss-field h-7 w-40 rounded-[3px] pl-7 pr-2 text-xs"
-                    />
-                  </div>
-                )}
-                <button
-                  onClick={selectAllBring}
-                  className="text-xs opacity-75 hover:opacity-100 hover:underline cursor-pointer"
-                >
-                  全选
-                </button>
-                <button
-                  onClick={() => setBringCols({})}
-                  className="text-xs opacity-75 hover:opacity-100 hover:underline cursor-pointer"
-                >
-                  清空
-                </button>
-              </div>
-            </div>
-            <div
-              className="max-h-48 overflow-y-auto rounded-[5px] border p-2 grid grid-cols-2 gap-1"
-              style={{
-                backgroundColor: "var(--swiss-bg)",
-                borderColor: "var(--swiss-rule)",
-              }}
-            >
-              {filteredRightCols.map((c) => {
-                const checked = c.colId in bringCols;
-                return (
-                  <div
-                    key={c.colId}
-                    className="flex items-center gap-2 px-2 py-1 rounded-[4px] transition-colors hover:bg-[var(--swiss-hover)]"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleBring(c.colId, c.name)}
-                    />
-                    {checked ? (
-                      <input
-                        value={bringCols[c.colId]}
-                        onChange={(e) =>
-                          setBringCols((prev) => ({ ...prev, [c.colId]: e.target.value }))
-                        }
-                        placeholder="输出列名"
-                        className="swiss-field flex-1 min-w-0 h-6 rounded px-1.5 text-xs"
-                      />
-                    ) : (
-                      <span
-                        onClick={() => toggleBring(c.colId, c.name)}
-                        className="flex-1 min-w-0 truncate cursor-pointer"
-                        title={`${c.name} [${c.dataType}]`}
-                      >
-                        {c.name}
-                        <span className="ml-1 opacity-45 font-mono text-[11px]">
-                          {c.dataType}
-                        </span>
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          {/* 输出字段 */}
+          <ModalFieldPicker
+            label="输出字段"
+            items={rightFieldItems}
+            selectedIds={selectedBringIds}
+            search={bringSearch}
+            onSearchChange={setBringSearch}
+            onToggle={toggleBring}
+            onSelectAll={selectAllBring}
+            onClearAll={() => setSelectedBringIds(new Set())}
+            disabled={running}
+          />
 
           {/* 输出方式 */}
           <div className="grid grid-cols-2 gap-3 pt-1">
-            <label className="space-y-1.5">
+            <div className="space-y-1.5">
               <div className="font-medium opacity-85">输出方式</div>
-              <select
+              <SwissSelect
+                ariaLabel="输出方式"
                 value={outputMode}
-                onChange={(e) =>
-                  setOutputMode(e.target.value as JoinRequest["outputMode"])
-                }
-                className="swiss-field w-full h-8.5 rounded-[3px] px-2.5 text-[13px]"
-              >
-                <option value="new_sheet">生成新建表</option>
-                <option value="append_left" disabled={mode !== "vlookup"}>
-                  追加当前表（仅 VLOOKUP 严格去重模式）
-                </option>
-              </select>
-            </label>
+                onChange={setOutputMode}
+                options={[
+                  { value: "new_sheet" as const, label: "生成新建表" },
+                  {
+                    value: "append_left" as const,
+                    label: "追加当前表（仅 VLOOKUP 严格去重模式）",
+                    disabled: mode !== "vlookup",
+                  },
+                ]}
+                disabled={running}
+                className="w-full"
+              />
+            </div>
             {outputMode === "new_sheet" && (
               <label className="space-y-1.5">
                 <div className="font-medium opacity-85">新表名称</div>
@@ -415,7 +335,7 @@ export const VlookupModal: React.FC = () => {
                   value={outputName}
                   onChange={(e) => setOutputName(e.target.value)}
                   placeholder={`${leftSheet?.alias ?? "sheet"}_join`}
-                  className="swiss-field w-full h-8.5 rounded-[3px] px-2.5 text-[13px]"
+                  className="swiss-field w-full h-8 rounded-[3px] px-2.5 text-[12.5px]"
                 />
               </label>
             )}

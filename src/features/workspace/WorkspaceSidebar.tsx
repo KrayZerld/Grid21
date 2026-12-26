@@ -52,7 +52,8 @@ export const WorkspaceSidebar: React.FC = () => {
       {/* 左侧拖拽调宽细条 */}
       <div
         onMouseDown={startResize}
-        title="拖拽调整大纲栏宽度"
+        data-tooltip="拖拽调整大纲栏宽度"
+        data-tooltip-side="left"
         className="absolute top-0 left-0 bottom-0 w-1 cursor-ew-resize hover:bg-[var(--swiss-accent)]/45 transition-colors"
       />
     </aside>

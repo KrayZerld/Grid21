@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import {
   Columns3,
   CopyMinus,
+  Crosshair,
   Download,
   FileOutput,
   FilterX,
@@ -52,6 +53,10 @@ export function useCommandItems(): CommandPaletteItem[] {
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
   const toggleSettings = useWorkspaceStore((s) => s.toggleSettings);
+  const aboutOpen = useWorkspaceStore((s) => s.aboutOpen);
+  const setAboutOpen = useWorkspaceStore((s) => s.setAboutOpen);
+  const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
+  const checkAppUpdate = useWorkspaceStore((s) => s.checkAppUpdate);
   const resolvedTheme = useWorkspaceStore((s) => s.resolvedTheme);
   const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
   const rowHeight = useWorkspaceStore((s) => s.rowHeight);
@@ -88,6 +93,7 @@ export function useCommandItems(): CommandPaletteItem[] {
       },
     ];
 
+    const gridCommands: CommandItem[] = [];
     if (activeSheet) {
       list.push(
         {
@@ -97,7 +103,9 @@ export function useCommandItems(): CommandPaletteItem[] {
           sublabel: "DuckDB 本地 SQL 查询",
           icon: <Terminal className="w-3.5 h-3.5" />,
           run: () => setSqlDrawerOpen(!sqlDrawerOpen),
-        },
+        }
+      );
+      gridCommands.push(
         {
           id: "find-replace",
           group: "操作",
@@ -105,6 +113,15 @@ export function useCommandItems(): CommandPaletteItem[] {
           shortcut: "Ctrl+F",
           icon: <Search className="w-3.5 h-3.5" />,
           run: () => setActiveModal("findReplace"),
+        },
+        {
+          id: "goto-coord",
+          group: "操作",
+          label: "快速定位坐标",
+          sublabel: "按列号 (C) / 行号 (R) 跳转",
+          shortcut: "Ctrl+G",
+          icon: <Crosshair className="w-3.5 h-3.5" />,
+          run: () => setActiveModal("gotoCoord"),
         },
         {
           id: "export",
@@ -130,15 +147,15 @@ export function useCommandItems(): CommandPaletteItem[] {
         }
       );
 
-      list.push({
+      gridCommands.push({
         id: "close-sheet",
         group: "操作",
-        label: `关闭工作表「${activeSheet.alias}」`,
+        label: `关闭表「${activeSheet.alias}」`,
         icon: <X className="w-3.5 h-3.5" />,
         run: () => requestCloseSheet(activeSheet.sheetId),
       });
       if (activeSheet.visibleRows > 0) {
-        list.push({
+        gridCommands.push({
           id: "delete-rows",
           group: "操作",
           label: "删除选中行",
@@ -148,7 +165,7 @@ export function useCommandItems(): CommandPaletteItem[] {
       }
 
       if (sheets.length >= 2) {
-        list.push({
+        gridCommands.push({
           id: "merge",
           group: "操作",
           label: "多表纵向合并 (UNION ALL)",
@@ -158,7 +175,7 @@ export function useCommandItems(): CommandPaletteItem[] {
       }
 
       if (activeSheet.importSpec) {
-        list.push({
+        gridCommands.push({
           id: "reload",
           group: "操作",
           label: "调整编码与分隔符重新加载",
@@ -168,7 +185,7 @@ export function useCommandItems(): CommandPaletteItem[] {
       }
 
       if (activeSheet.hasActiveView) {
-        list.push(
+        gridCommands.push(
           {
             id: "extract-view",
             group: "操作",
@@ -187,7 +204,7 @@ export function useCommandItems(): CommandPaletteItem[] {
       }
 
       if (activeSheet.canUndo) {
-        list.push({
+        gridCommands.push({
           id: "undo",
           group: "操作",
           label: "撤销上一步编辑",
@@ -204,7 +221,7 @@ export function useCommandItems(): CommandPaletteItem[] {
       }
 
       if (activeSheet.canRedo) {
-        list.push({
+        gridCommands.push({
           id: "redo",
           group: "操作",
           label: "重做编辑",
@@ -268,11 +285,22 @@ export function useCommandItems(): CommandPaletteItem[] {
         run: () => setShowNullBadge(!showNullBadge),
       },
       {
+        id: "check-update",
+        group: "视图",
+        label: "检查 Grid21 更新",
+        sublabel: "手动检查 GitHub Releases 最新版本",
+        icon: <RefreshCw className="w-3.5 h-3.5" />,
+        run: () => {
+          setSettingsOpen(true);
+          void checkAppUpdate();
+        },
+      },
+      {
         id: "about",
         group: "视图",
-        label: "关于 Grid21",
+        label: aboutOpen ? "关闭关于页并返回工作区" : "关于 Grid21（Colophon）",
         icon: <Info className="w-3.5 h-3.5" />,
-        run: () => setActiveModal("about"),
+        run: () => setAboutOpen(!aboutOpen),
       }
     ];
 
@@ -290,9 +318,10 @@ export function useCommandItems(): CommandPaletteItem[] {
       });
     }
 
+    const columnCommands: CommandItem[] = [];
     if (activeSheet) {
       activeSheet.columns.forEach((col, idx) => {
-        navigation.push({
+        columnCommands.push({
           id: `col:${col.colId}`,
           group: "定位列",
           label: col.name,
@@ -303,17 +332,27 @@ export function useCommandItems(): CommandPaletteItem[] {
       });
     }
 
-    return [...list.map(inWorkspace), ...preferences, ...navigation.map(inWorkspace)];
+    return [
+      ...list.map((item) => inWorkspace(item)),
+      ...gridCommands.map((item) => inWorkspace(item, activeSheetId)),
+      ...preferences,
+      ...navigation.map((item) => inWorkspace(item)),
+      ...columnCommands.map((item) => inWorkspace(item, activeSheetId)),
+    ];
   }, [
+    aboutOpen,
     activeSheet,
     activeSheetId,
+    checkAppUpdate,
     pushToast,
     requestScrollTo,
     resolvedTheme,
     rowHeight,
+    setAboutOpen,
     setActiveModal,
     setActiveSheetId,
     setRowHeight,
+    setSettingsOpen,
     setShowNullBadge,
     setSqlDrawerOpen,
     setThemeMode,
@@ -328,12 +367,14 @@ export function useCommandItems(): CommandPaletteItem[] {
   ]);
 }
 
-function inWorkspace(item: CommandItem): CommandItem {
+function inWorkspace(item: CommandItem, sheetId?: string | null): CommandItem {
   return {
     ...item,
     run: () => {
       const state = useWorkspaceStore.getState();
+      if (sheetId && (state.activeSheetId !== sheetId || state.committedViewportSheetId !== sheetId)) return;
       if (state.settingsOpen) state.setSettingsOpen(false);
+      if (state.aboutOpen) state.setAboutOpen(false);
       return item.run();
     },
   };

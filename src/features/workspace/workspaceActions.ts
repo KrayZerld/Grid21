@@ -32,15 +32,32 @@ export async function requestCloseSheet(sheetId: string): Promise<void> {
 }
 
 export function requestDeleteSelectedRows(activeSheet: SheetMeta) {
-  const { selection, upsertSheet, pushToast, setHeavyOpPrompt } = useWorkspaceStore.getState();
-  if (activeSheet.visibleRows === 0) return;
+  const initial = useWorkspaceStore.getState();
+  const { selection, upsertSheet, pushToast, setHeavyOpPrompt, viewportRevision } = initial;
+  const { sheetId } = activeSheet;
+  if (initial.activeSheetId !== sheetId || initial.committedViewportSheetId !== sheetId ||
+      viewportRevision === null || !initial.sheets.includes(activeSheet) || !activeSheet.visibleRows) return;
   const r0 = Math.min(selection.anchorRow, selection.focusRow);
   const r1 = Math.max(selection.anchorRow, selection.focusRow);
   const count = r1 - r0 + 1;
 
+  if (r0 < 0 || r1 >= activeSheet.visibleRows) return;
+  const stillCurrent = () => {
+    const current = useWorkspaceStore.getState();
+    return current.activeSheetId === sheetId && current.committedViewportSheetId === sheetId &&
+      current.selection === selection && current.viewportRevision === viewportRevision &&
+      current.sheetEpochs[sheetId] === initial.sheetEpochs[sheetId];
+  };
   const doDelete = async () => {
+    if (!stillCurrent()) {
+      pushToast("info", "工作表或选区已变化，请重新选择要删除的行");
+      return;
+    }
     try {
-      upsertSheet(await api.deleteRows(activeSheet.sheetId, r0, r1));
+      const result = await api.deleteRows(sheetId, r0, r1, viewportRevision);
+      const latest = useWorkspaceStore.getState();
+      if (latest.sheetEpochs[sheetId] === initial.sheetEpochs[sheetId]) upsertSheet(result);
+      else latest.bumpGridVersion();
       pushToast("success", `已删除 ${count.toLocaleString()} 行`);
     } catch (e) {
       pushToast("error", formatError(e).message);
@@ -53,6 +70,7 @@ export function requestDeleteSelectedRows(activeSheet: SheetMeta) {
       description: "删除行操作始终面向完整物理表，请先清除筛选或将筛选结果提取为新表。",
       isActiveViewBlock: true,
       onConfirm: async () => {
+        if (!stillCurrent()) return;
         upsertSheet(await api.clearView(activeSheet.sheetId));
         pushToast("info", "已清除筛选，请重新选择需要删除的行");
       },
@@ -63,7 +81,7 @@ export function requestDeleteSelectedRows(activeSheet: SheetMeta) {
 
   setHeavyOpPrompt({
     title: `删除选中的 ${count.toLocaleString()} 行`,
-    description: `即将删除第 ${r0 + 1} ~ ${r1 + 1} 行并重建连续行号，此重操作不可撤销，是否继续？`,
+    description: `即将删除「${activeSheet.alias}」第 ${r0 + 1} ~ ${r1 + 1} 行并重建连续行号，此重操作不可撤销，是否继续？`,
     onConfirm: doDelete,
   });
 }

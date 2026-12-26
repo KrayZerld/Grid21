@@ -17,6 +17,9 @@ pub enum AppError {
 
     #[error("内部状态错误: {0}")]
     Internal(String),
+
+    #[error("{0}")]
+    Network(String),
 }
 
 #[derive(Debug, Serialize)]
@@ -33,6 +36,7 @@ impl AppError {
             AppError::Io(_) => "IO_ERROR",
             AppError::Json(_) => "JSON_ERROR",
             AppError::Internal(_) => "INTERNAL_ERROR",
+            AppError::Network(_) => "NETWORK_ERROR",
         }
     }
 }

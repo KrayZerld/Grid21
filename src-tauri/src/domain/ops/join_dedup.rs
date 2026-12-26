@@ -48,14 +48,6 @@ pub struct JoinResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DedupPreviewResult {
-    pub total_rows: u64,
-    pub duplicate_rows: u64,
-    pub remaining_rows: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct DedupRequest {
     pub sheet_id: String,
     pub key_col_ids: Vec<String>,
@@ -175,7 +167,7 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
             .collect();
         format!(
             "WITH __g21_r AS (
-               SELECT *, 1 AS __g21_matched_flag
+               SELECT *
                FROM {rphys}
                QUALIFY row_number() OVER (PARTITION BY {part} ORDER BY __rid ASC) = 1
              )",
@@ -184,7 +176,7 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
         )
     } else {
         format!(
-            "WITH __g21_r AS (SELECT *, 1 AS __g21_matched_flag FROM {rphys})",
+            "WITH __g21_r AS (SELECT * FROM {rphys})",
             rphys = quote_ident(&right_phys)
         )
     };
@@ -294,7 +286,7 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
          SELECT
            (row_number() OVER (ORDER BY l.__rid ASC NULLS LAST, r.__rid ASC NULLS LAST) - 1)::BIGINT AS __rid,
            {cols},
-           COALESCE(r.__g21_matched_flag, 0) AS __g21_mf
+           CASE WHEN l.__rid IS NOT NULL AND r.__rid IS NOT NULL THEN 1 ELSE 0 END AS __g21_mf
          FROM {lphys} l
          {join_kw} __g21_r r ON {on_clause};",
         stage = quote_ident(stage_guard.name()),
@@ -429,67 +421,6 @@ pub fn run_vlookup_join(ws: &WorkspaceManager, req: JoinRequest) -> GridResult<J
         matched_rows,
         unmatched_rows,
         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-    })
-}
-
-/// 功能 2：去重预检（短锁后克隆独立连接计算，不阻塞主线程）
-pub fn preview_dedup(
-    ws: &WorkspaceManager,
-    sheet_id: &str,
-    key_col_ids: &[String],
-) -> GridResult<DedupPreviewResult> {
-    if key_col_ids.is_empty() {
-        return Err(GridError::InvalidArgument(
-            "请至少勾选一列作为去重判定键".into(),
-        ));
-    }
-    let (meta, work_conn) = {
-        let mut inner = ws
-            .inner
-            .lock()
-            .map_err(|e| GridError::Internal(e.to_string()))?;
-        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-
-        let meta = inner
-            .sheets
-            .iter()
-            .find(|s| s.sheet_id == sheet_id)
-            .cloned()
-            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
-        WorkspaceManager::ensure_no_active_view(&meta, "批量去重")?;
-        let conn = inner.conn.try_clone()?;
-        (meta, conn)
-    };
-
-    for cid in key_col_ids {
-        if !meta.columns.iter().any(|c| c.col_id == *cid) {
-            return Err(GridError::ColumnNotFound(cid.clone()));
-        }
-    }
-
-    let phys = WorkspaceManager::phys_table_name(sheet_id);
-    let keys_sql = key_col_ids
-        .iter()
-        .map(|c| quote_ident(c))
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    let remaining: u64 = work_conn.query_row(
-        &format!(
-            "SELECT COUNT(*)::UBIGINT FROM (SELECT 1 FROM {phys} GROUP BY {keys})",
-            phys = quote_ident(&phys),
-            keys = keys_sql
-        ),
-        [],
-        |r| r.get(0),
-    )?;
-    let total = meta.total_rows;
-    let duplicate = total.saturating_sub(remaining);
-
-    Ok(DedupPreviewResult {
-        total_rows: total,
-        duplicate_rows: duplicate,
-        remaining_rows: remaining,
     })
 }
 

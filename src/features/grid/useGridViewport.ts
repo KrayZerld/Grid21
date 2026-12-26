@@ -22,7 +22,7 @@ interface CachedRow {
 
 interface RowCacheState {
   revision: number | null;
-  sheetId: string;
+  frameKey: string;
   key: string;
   startCol: number;
   colCount: number;
@@ -41,6 +41,10 @@ export interface CellDisplay {
   loaded: boolean;
 }
 
+export function viewportFrameKey(sheet: SheetMeta) {
+  return JSON.stringify([sheet.sheetId, ...sheet.columns.map((column) => column.colId)]);
+}
+
 export function useGridViewport(
   sheet: SheetMeta,
   containerRef: React.RefObject<HTMLDivElement | null>
@@ -54,13 +58,33 @@ export function useGridViewport(
   const scrollRequest = useWorkspaceStore((s) => s.scrollRequest);
 
   const [size, setSize] = useState({ width: 900, height: 500 });
+  const setCommittedViewportSheetId = useWorkspaceStore((s) => s.setCommittedViewportSheetId);
+  const frameKey = useMemo(() => viewportFrameKey(sheet), [sheet.sheetId, sheet.columns]);
+  const [frame, setFrame] = useState<{ key: string; failed: boolean } | null>(null);
   const [topRow, setTopRow] = useState(0);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewport, setViewport] = useState<ViewportResponse | null>(null);
   const [cacheRevision, setCacheRevision] = useState(0);
 
+  // 原子切帧：切表首屏未就绪前继续完整展示旧表画面，避免新表头 + 空白格闪白
+  const lastRequestedFrameRef = useRef<string | null>(null);
+  const snapshotRef = useRef({ sheet, selection });
+  const isSwitchingSheet = frame?.key !== frameKey ||
+    lastRequestedFrameRef.current !== frameKey;
+  const displaySheet = isSwitchingSheet ? snapshotRef.current.sheet : sheet;
+  const displaySelection = isSwitchingSheet ? snapshotRef.current.selection : selection;
+
+  useLayoutEffect(() => {
+    if (!isSwitchingSheet) snapshotRef.current = { sheet, selection };
+  }, [isSwitchingSheet, sheet, selection]);
+
+  // React 提交滚动位置与数据后，才向快捷键和命令面板开放操作。
+  useLayoutEffect(() => {
+    setCommittedViewportSheetId(isSwitchingSheet || frame?.failed ? null : sheet.sheetId);
+  }, [isSwitchingSheet, frame?.failed, sheet.sheetId, setCommittedViewportSheetId]);
+
   const cacheRef = useRef<RowCacheState>({
-    sheetId: "",
+    frameKey: "",
     revision: null,
     key: "",
     startCol: 0,
@@ -79,38 +103,47 @@ export function useGridViewport(
   topRowRef.current = topRow;
   const scrollLeftRef = useRef(0);
   scrollLeftRef.current = scrollLeft;
+  const appliedScrollReqRef = useRef<typeof scrollRequest>(null);
+
+  useLayoutEffect(() => () => {
+    epochRef.current++;
+    inFlightRef.current = null;
+    pendingTargetRef.current = null;
+    lastRequestedFrameRef.current = null;
+    setCommittedViewportSheetId(null);
+  }, [setCommittedViewportSheetId]);
 
   const statsSeqRef = useRef(0);
   const statsTimerRef = useRef<number | null>(null);
 
   const rowHeaderWidth = useMemo(
-    () => computeRowHeaderWidth(sheet.visibleRows),
-    [sheet.visibleRows]
+    () => computeRowHeaderWidth(displaySheet.visibleRows),
+    [displaySheet.visibleRows]
   );
 
   const colOffsets = useMemo(
-    () => buildColOffsets(sheet.columns.map((c) => c.width)),
-    [sheet.columns]
+    () => buildColOffsets(displaySheet.columns.map((c) => c.width)),
+    [displaySheet.columns]
   );
   const totalColsWidth = colOffsets[colOffsets.length - 1] ?? 0;
 
   const dataViewportWidth = Math.max(100, size.width - rowHeaderWidth);
   const bodyHeight = Math.max(100, size.height - HEADER_HEIGHT);
   const visibleRowCapacity = Math.max(1, Math.floor(bodyHeight / rowHeight));
-  const maxTopRow = maxScrollableRow(sheet.visibleRows, visibleRowCapacity);
+  const maxTopRow = maxScrollableRow(displaySheet.visibleRows, visibleRowCapacity);
   const maxScrollLeft = Math.max(0, totalColsWidth - dataViewportWidth);
 
   const { firstVisCol, lastVisCol } = useMemo(() => {
     const first = Math.max(0, findColAtX(colOffsets, scrollLeft));
     let last = first;
     while (
-      last + 1 < sheet.columns.length &&
+      last + 1 < displaySheet.columns.length &&
       colOffsets[last + 1] - scrollLeft < dataViewportWidth
     ) {
       last++;
     }
     return { firstVisCol: first, lastVisCol: last };
-  }, [colOffsets, scrollLeft, sheet.columns.length, dataViewportWidth]);
+  }, [colOffsets, scrollLeft, displaySheet.columns.length, dataViewportWidth]);
 
   // 监听容器尺寸变化
   useLayoutEffect(() => {
@@ -135,10 +168,11 @@ export function useGridViewport(
   }, [containerRef]);
 
   const layoutSnapshotRef = useRef({
+    sizeWidth: size.width,
     maxTopRow,
     visibleRowCapacity,
     colOffsets,
-    columns: sheet.columns,
+    columns: displaySheet.columns,
     scrollLeft,
     dataViewportWidth,
     maxScrollLeft,
@@ -146,10 +180,11 @@ export function useGridViewport(
     lastVisCol,
   });
   layoutSnapshotRef.current = {
+    sizeWidth: size.width,
     maxTopRow,
     visibleRowCapacity,
     colOffsets,
-    columns: sheet.columns,
+    columns: displaySheet.columns,
     scrollLeft,
     dataViewportWidth,
     maxScrollLeft,
@@ -157,7 +192,11 @@ export function useGridViewport(
     lastVisCol,
   };
 
-  const dataKey = `${sheet.sheetId}:${gridVersion}:${sheet.visibleRows}:${sheet.columns.length}`;
+  const sheetRef = useRef(sheet);
+  sheetRef.current = sheet;
+  const lastRequestedKeyRef = useRef<string | null>(null);
+
+  const dataKey = `${frameKey}:${gridVersion}:${sheet.visibleRows}:${sheet.columns.length}`;
 
   const isRangeCached = useCallback(
     (startRow: number, endRow: number, visColStart: number, visColEnd: number): boolean => {
@@ -187,12 +226,24 @@ export function useGridViewport(
     }
   }, []);
 
-  // 行+列双维度预取缓存：同版本响应始终合并进缓存，避免连续滚轮时丢包造成屏闪
+  // 行+列双维度预取缓存：同版本响应始终合并进缓存；切表时待新表首屏到达后原子切换展示帧
   const triggerFetch = useCallback(
-    (rowStart: number, visColStart: number, visColEnd: number, force = false) => {
+    (
+      rowStart: number,
+      visColStart: number,
+      visColEnd: number,
+      force = false,
+      atomicSwitchTarget?: { topRow: number; scrollLeft: number; request: typeof scrollRequest }
+    ) => {
+      const commitFrame = () => {
+        if (atomicSwitchTarget?.request) appliedScrollReqRef.current = atomicSwitchTarget.request;
+        setFrame((prev) => prev?.key === frameKey && !prev.failed
+          ? prev
+          : { key: frameKey, failed: false });
+      };
       if (sheet.visibleRows === 0 || sheet.columns.length === 0) {
         cacheRef.current = {
-          sheetId: sheet.sheetId,
+          frameKey,
           revision: null,
           key: dataKey,
           startCol: 0,
@@ -201,6 +252,13 @@ export function useGridViewport(
         };
         inFlightRef.current = null;
         pendingTargetRef.current = null;
+        if (atomicSwitchTarget) {
+          topRowRef.current = 0;
+          scrollLeftRef.current = 0;
+          setTopRow(0);
+          setScrollLeft(0);
+        }
+        commitFrame();
         setViewport(null);
         setCacheRevision((v) => v + 1);
         return;
@@ -262,7 +320,7 @@ export function useGridViewport(
             cache.colCount === resColCount;
 
           if (!sameColWindow) {
-            cache.sheetId = res.sheetId;
+            cache.frameKey = frameKey;
             cache.key = expectedKey;
             cache.revision = res.revision;
             cache.startCol = res.startCol;
@@ -276,7 +334,18 @@ export function useGridViewport(
               deltas: res.deltaFlags[i] ?? [],
             });
           }
-          pruneCache(topRowRef.current);
+
+          if (atomicSwitchTarget) {
+            topRowRef.current = atomicSwitchTarget.topRow;
+            scrollLeftRef.current = atomicSwitchTarget.scrollLeft;
+            pruneCache(atomicSwitchTarget.topRow);
+            setTopRow(atomicSwitchTarget.topRow);
+            setScrollLeft(atomicSwitchTarget.scrollLeft);
+          } else {
+            pruneCache(topRowRef.current);
+          }
+
+          commitFrame();
           setViewport(res);
           setCacheRevision((v) => v + 1);
 
@@ -290,7 +359,25 @@ export function useGridViewport(
           if (epoch !== epochRef.current) return;
           inFlightRef.current = null;
           pendingTargetRef.current = null;
-          pushToast("error", formatError(e).message);
+          if (atomicSwitchTarget) {
+            cacheRef.current = {
+              frameKey,
+              revision: null,
+              key: "",
+              startCol: 0,
+              colCount: 0,
+              rows: new Map(),
+            };
+            topRowRef.current = atomicSwitchTarget.topRow;
+            scrollLeftRef.current = atomicSwitchTarget.scrollLeft;
+            setTopRow(atomicSwitchTarget.topRow);
+            setScrollLeft(atomicSwitchTarget.scrollLeft);
+            setFrame({ key: frameKey, failed: true });
+            setViewport(null);
+            setCacheRevision((v) => v + 1);
+          }
+          const message = formatError(e).message;
+          pushToast("error", atomicSwitchTarget ? "首屏加载失败，请滚动或重新切换表重试。" + message : message);
         });
     },
     [
@@ -308,35 +395,74 @@ export function useGridViewport(
   const triggerFetchRef = useRef(triggerFetch);
   triggerFetchRef.current = triggerFetch;
 
-  // 切换 Sheet 时立即清空旧表缓存并复位滚动原点；同表数据更新时保留旧帧直至新响应到达，避免闪白
-  useEffect(() => {
+  // 切换 Sheet 时保留旧帧直到新表首屏就绪后再原子提交；同表数据更新时同样保留旧帧直至新响应到达
+  useLayoutEffect(() => {
+    // 首屏在途时追加的定位也要重发原子请求；同表定位交给下方滚动逻辑。
+    if (lastRequestedKeyRef.current === dataKey && !isSwitchingSheet && !frame?.failed) return;
+    lastRequestedKeyRef.current = dataKey;
     epochRef.current += 1;
     inFlightRef.current = null;
     pendingTargetRef.current = null;
-    const switchedSheet = cacheRef.current.sheetId !== sheet.sheetId;
-    if (switchedSheet) {
-      cacheRef.current = {
-        sheetId: sheet.sheetId,
-        revision: null,
-        key: "",
-        startCol: 0,
-        colCount: 0,
-        rows: new Map(),
-      };
-      topRowRef.current = 0;
-      scrollLeftRef.current = 0;
-      setTopRow(0);
-      setScrollLeft(0);
-    }
-    const snap = layoutSnapshotRef.current;
-    const startRow = switchedSheet ? 0 : topRowRef.current;
-    const startCol = switchedSheet ? 0 : snap.firstVisCol;
-    triggerFetchRef.current(startRow, startCol, snap.lastVisCol, true);
-  }, [dataKey, sheet.sheetId]);
 
-  // 响应外部滚动定位请求（位于切表复位之后，避免跨表点击列定位时被切表归零覆盖）
+    const snap = layoutSnapshotRef.current;
+    const targetSheet = sheetRef.current;
+    const switchedSheet = isSwitchingSheet || frame?.failed;
+    lastRequestedFrameRef.current = frameKey;
+
+    if (switchedSheet) {
+      setFrame(null);
+      const nextRowHeaderWidth = computeRowHeaderWidth(targetSheet.visibleRows);
+      const nextColOffsets = buildColOffsets(targetSheet.columns.map((c) => c.width));
+      const nextTotalColsWidth = nextColOffsets[nextColOffsets.length - 1] ?? 0;
+      const nextDataViewportWidth = Math.max(100, snap.sizeWidth - nextRowHeaderWidth);
+      const nextMaxTopRow = maxScrollableRow(targetSheet.visibleRows, snap.visibleRowCapacity);
+      const nextMaxScrollLeft = Math.max(0, nextTotalColsWidth - nextDataViewportWidth);
+
+      const sameSheet = snapshotRef.current.sheet.sheetId === targetSheet.sheetId;
+      let targetTopRow = sameSheet ? Math.min(topRowRef.current, nextMaxTopRow) : 0;
+      let targetScrollLeft = sameSheet ? Math.min(scrollLeftRef.current, nextMaxScrollLeft) : 0;
+
+      // 若切表伴随跨表列定位请求，直接在新表首屏对齐目标行/列
+      const pendingReq = scrollRequest === appliedScrollReqRef.current ? null : scrollRequest;
+      if (pendingReq) {
+        targetTopRow = Math.max(
+          0,
+          Math.min(nextMaxTopRow, pendingReq.row - Math.floor(snap.visibleRowCapacity / 3))
+        );
+        targetScrollLeft = 0;
+        const targetX = nextColOffsets[pendingReq.col] ?? 0;
+        const colW = targetSheet.columns[pendingReq.col]?.width ?? 140;
+        if (targetX + colW > nextDataViewportWidth) {
+          targetScrollLeft = Math.max(0, Math.min(nextMaxScrollLeft, targetX - 40));
+        }
+      }
+
+      const nextFirstVisCol = Math.max(0, findColAtX(nextColOffsets, targetScrollLeft));
+      let nextLastVisCol = nextFirstVisCol;
+      while (
+        nextLastVisCol + 1 < targetSheet.columns.length &&
+        nextColOffsets[nextLastVisCol + 1] - targetScrollLeft < nextDataViewportWidth
+      ) {
+        nextLastVisCol++;
+      }
+
+      triggerFetchRef.current(targetTopRow, nextFirstVisCol, nextLastVisCol, true, {
+        topRow: targetTopRow,
+        scrollLeft: targetScrollLeft,
+        request: pendingReq,
+      });
+      return;
+    }
+
+    triggerFetchRef.current(topRowRef.current, snap.firstVisCol, snap.lastVisCol, true);
+  }, [dataKey, sheet.sheetId, scrollRequest]);
+
+  // 响应同表外部滚动定位请求（跨表定位已在上方切表首屏中一并消费）
   useEffect(() => {
-    if (!scrollRequest) return;
+    if (!scrollRequest || scrollRequest === appliedScrollReqRef.current || isSwitchingSheet || frame?.failed) {
+      return;
+    }
+    appliedScrollReqRef.current = scrollRequest;
     const snap = layoutSnapshotRef.current;
     const targetTop = Math.max(
       0,
@@ -352,17 +478,19 @@ export function useGridViewport(
       scrollLeftRef.current = nextLeft;
       setScrollLeft(nextLeft);
     }
-  }, [scrollRequest]);
+  }, [scrollRequest, isSwitchingSheet, frame?.failed]);
 
-  // 滚动时立即检查预取边界，不再使用会饿死请求的 cancelAnimationFrame 防抖
+  // 滚动时立即检查预取边界（切表等待新表首屏期间跳过，避免用旧表滚动偏移误拉新表）
   useEffect(() => {
+    if (isSwitchingSheet) return;
     triggerFetch(topRow, firstVisCol, lastVisCol, false);
-  }, [topRow, firstVisCol, lastVisCol, triggerFetch]);
+  }, [topRow, firstVisCol, lastVisCol, triggerFetch, isSwitchingSheet]);
 
+  const displayFrameKey = useMemo(() => viewportFrameKey(displaySheet), [displaySheet.sheetId, displaySheet.columns]);
   const getCellDisplay = useCallback(
     (row: number, col: number): CellDisplay => {
       const cache = cacheRef.current;
-      if (cache.sheetId !== sheet.sheetId || cache.colCount <= 0) {
+      if (cache.frameKey !== displayFrameKey || cache.colCount <= 0) {
         return { value: null, isDelta: false, loaded: false };
       }
       const localCol = col - cache.startCol;
@@ -380,7 +508,7 @@ export function useGridViewport(
       };
     },
     // cacheRevision 确保每次缓存合并后重算回调引用，驱动 Canvas 重绘
-    [sheet.sheetId, dataKey, cacheRevision]
+    [displayFrameKey, dataKey, cacheRevision]
   );
 
   // 同表刷新时允许显示旧帧，但编辑只能使用当前版本的缓存。
@@ -436,6 +564,10 @@ export function useGridViewport(
   ]);
 
   return {
+    frameKey,
+    displaySheet,
+    displaySelection,
+    isSwitchingSheet,
     size,
     topRow,
     topRowRef,

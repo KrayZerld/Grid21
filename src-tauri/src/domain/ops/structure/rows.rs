@@ -5,68 +5,32 @@ use uuid::Uuid;
 use crate::domain::core::delta::{read_current_cell, CellChange, UndoEntry};
 use crate::domain::core::error::{GridError, GridResult};
 use crate::domain::core::types::{quote_ident, SheetMeta};
-use crate::domain::core::workspace::{TempTableGuard, WorkspaceInner, WorkspaceManager};
+use crate::domain::core::workspace::{TempTableGuard, WorkspaceManager};
 
 use super::cells::resolve_orig_rid;
 
 const MAX_PASTE_CELLS: usize = 100_000;
 const DELTA_PASTE_THRESHOLD: usize = 5_000;
 
-fn append_rows_locked(
-    inner: &mut WorkspaceInner,
-    sheet_id: &str,
+pub(super) fn append_blank_rows(
+    conn: &duckdb::Connection,
+    meta: &SheetMeta,
     count: u64,
-) -> GridResult<SheetMeta> {
-    if count == 0 || count > 100_000 {
-        return Err(GridError::InvalidArgument(
-            "单次追加行数需在 1 ~ 100,000 之间".into(),
-        ));
-    }
-
-    let idx = inner
-        .sheets
-        .iter()
-        .position(|s| s.sheet_id == sheet_id)
-        .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
-    WorkspaceManager::ensure_no_active_view(&inner.sheets[idx], "末尾追加行")?;
-
-    let phys = WorkspaceManager::phys_table_name(sheet_id);
-    let start_rid = inner.sheets[idx].total_rows;
-    let null_cols = if inner.sheets[idx].columns.is_empty() {
-        String::new()
-    } else {
-        format!(
-            ", {}",
-            inner.sheets[idx]
-                .columns
-                .iter()
-                .map(|c| format!("NULL::{}", c.data_type.to_duckdb_sql()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-
-    inner.conn.execute_batch(&format!(
-        "INSERT INTO {phys}
-         SELECT (i + {start})::BIGINT{nulls}
-         FROM range({cnt}) t(i);",
-        phys = quote_ident(&phys),
-        start = start_rid,
-        nulls = null_cols,
-        cnt = count
+) -> GridResult<()> {
+    conn.execute_batch(&format!(
+        "INSERT INTO {} (__rid) SELECT (i + {})::BIGINT FROM range({}) t(i);",
+        quote_ident(&WorkspaceManager::phys_table_name(&meta.sheet_id)),
+        meta.total_rows,
+        count
     ))?;
-
-    inner.sheets[idx].total_rows = inner.sheets[idx].total_rows.saturating_add(count);
-    inner.sheets[idx].visible_rows = inner.sheets[idx].total_rows;
-    inner.sheets[idx].is_dirty = true;
-    inner.bump_revision(sheet_id);
-    Ok(inner.sheets[idx].clone())
+    Ok(())
 }
 
 /// 删除物理行区间（真正释放主锁的独立连接构建 + 乐观修订号校验 + RAII 临时表守卫 + 事务原子切换）
 pub fn delete_rows(
     ws: &WorkspaceManager,
     sheet_id: &str,
+    expected_revision: u64,
     start_row: u64,
     end_row: u64,
 ) -> GridResult<SheetMeta> {
@@ -80,6 +44,7 @@ pub fn delete_rows(
             .lock()
             .map_err(|e| GridError::Internal(e.to_string()))?;
 
+        inner.verify_revision(sheet_id, expected_revision)?;
         WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
 
         let idx = inner
@@ -331,16 +296,17 @@ pub fn paste_tsv(
 
     if validated_edits.len() <= DELTA_PASTE_THRESHOLD {
         // 小批量：按需补足空行后收集全部旧值，再一次性原子写入 DeltaMap 与 Undo 栈
-        if rows_to_append > 0 {
-            WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-            append_rows_locked(&mut inner, sheet_id, rows_to_append)?;
-        }
-        let updated_meta = inner
-            .sheets
-            .iter()
-            .find(|s| s.sheet_id == sheet_id)
-            .cloned()
-            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+        inner.deltas.entry(sheet_id.to_string()).or_default();
+        let mut updated_meta = meta.clone();
+        let tx = if rows_to_append > 0 {
+            let tx = inner.conn.unchecked_transaction()?;
+            append_blank_rows(&tx, &meta, rows_to_append)?;
+            updated_meta.total_rows = needed_end;
+            updated_meta.visible_rows = needed_end;
+            Some(tx)
+        } else {
+            None
+        };
 
         let mut staged: HashMap<(u64, String), Option<String>> = HashMap::new();
         let mut changes = Vec::with_capacity(validated_edits.len());
@@ -350,9 +316,13 @@ pub fn paste_tsv(
             let old_val = if let Some(prev) = staged.get(&key) {
                 prev.clone()
             } else {
-                let inner_ref = &mut *inner;
-                let delta = inner_ref.deltas.entry(sheet_id.to_string()).or_default();
-                read_current_cell(&inner_ref.conn, &phys, delta, orig_rid, &col_id)?
+                read_current_cell(
+                    &inner.conn,
+                    &phys,
+                    &inner.deltas[sheet_id],
+                    orig_rid,
+                    &col_id,
+                )?
             };
             staged.insert(key, new_val.clone());
             changes.push(CellChange {
@@ -363,13 +333,24 @@ pub fn paste_tsv(
             });
         }
 
+        tx.map(|tx| tx.commit()).transpose()?;
         let delta = inner.deltas.entry(sheet_id.to_string()).or_default();
         for ch in &changes {
             delta.set_override(ch.orig_rid, ch.col_id.clone(), ch.new_val.clone());
         }
-        delta.push_undo(UndoEntry::CellBatch(changes));
+        delta.push_undo(if rows_to_append > 0 {
+            UndoEntry::PasteBatch {
+                original_rows: meta.total_rows,
+                added: rows_to_append,
+                changes,
+            }
+        } else {
+            UndoEntry::CellBatch(changes)
+        });
 
         if let Some(m) = inner.sheets.iter_mut().find(|s| s.sheet_id == sheet_id) {
+            m.total_rows = updated_meta.total_rows;
+            m.visible_rows = updated_meta.visible_rows;
             m.is_dirty = true;
         }
         inner.bump_revision(sheet_id);

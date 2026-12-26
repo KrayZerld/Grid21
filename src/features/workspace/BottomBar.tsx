@@ -82,15 +82,11 @@ export const BottomBar: React.FC = () => {
                   setPickerOpen((v) => !v);
                   setPickerSearch("");
                 }}
-                className="inline-flex items-center gap-1.5 px-2 h-5 rounded-[4px] border transition-colors cursor-pointer hover:bg-[var(--swiss-hover)]"
-                style={{
-                  backgroundColor: pickerOpen
-                    ? "var(--swiss-hover)"
-                    : "var(--swiss-bg)",
-                  borderColor: "var(--swiss-rule)",
-                  color: "var(--swiss-ink)",
-                }}
-                title="点击快速切换工作表"
+                className={`inline-flex items-center gap-1.5 px-2 h-5 rounded-[3px] border border-[var(--swiss-rule)] text-[var(--swiss-ink)] transition-colors cursor-pointer hover:bg-[var(--swiss-hover)] ${
+                  pickerOpen ? "bg-[var(--swiss-hover)]" : "bg-[var(--swiss-bg)]"
+                }`}
+                data-tooltip="点击快速切换表"
+                data-tooltip-side="top"
               >
                 <Table2 className="w-3 h-3 shrink-0" style={{ color: "var(--swiss-accent)" }} />
                 <span className="max-w-44 truncate font-medium">
@@ -128,13 +124,13 @@ export const BottomBar: React.FC = () => {
                       value={pickerSearch}
                       onChange={(e) => setPickerSearch(e.target.value)}
                       onKeyDown={(e) => e.stopPropagation()}
-                      placeholder={`切换工作表 (${sheets.length})...`}
+                      placeholder={`切换表 (${sheets.length})...`}
                       className="flex-1 min-w-0 bg-transparent outline-none text-[12px]"
                     />
                   </div>
                   <div className="max-h-64 overflow-y-auto p-1 space-y-0.5">
                     {filteredSheets.length === 0 ? (
-                      <div className="py-4 text-center text-xs opacity-55">无匹配工作表</div>
+                      <div className="py-4 text-center text-xs opacity-55">无匹配表</div>
                     ) : (
                       filteredSheets.map((s) => {
                         const active = s.sheetId === activeSheetId;
@@ -173,21 +169,23 @@ export const BottomBar: React.FC = () => {
                                 togglePinSheet(s.sheetId);
                               }}
                               aria-label={pinned ? `取消置顶 ${s.alias}` : `置顶 ${s.alias}`}
-                              title={pinned ? "取消置顶" : "置顶到第一行"}
+                              data-tooltip={pinned ? "取消置顶" : "置顶到第一行"}
+                              data-tooltip-side="top"
                               className={`w-5 h-5 rounded-[3px] flex items-center justify-center hover:bg-[var(--swiss-active)] transition-opacity cursor-pointer shrink-0 ${
                                 pinned
-                                  ? "opacity-100"
-                                  : "opacity-0 group-hover:opacity-80 hover:opacity-100!"
+                                  ? "opacity-100 text-[var(--swiss-accent)]"
+                                  : "opacity-0 group-hover:opacity-80 group-focus-within:opacity-100 focus-visible:opacity-100 hover:opacity-100!"
                               }`}
-                              style={pinned ? { color: "var(--swiss-accent)" } : undefined}
                             >
                               <Pin className={`w-3 h-3 ${pinned ? "fill-current" : ""}`} />
                             </button>
                             <button
                               type="button"
                               onClick={(e) => handleClose(e, s.sheetId)}
-                              className="w-5 h-5 rounded-[3px] flex items-center justify-center opacity-0 group-hover:opacity-80 hover:opacity-100! hover:bg-[var(--swiss-active)] cursor-pointer shrink-0"
-                              title="关闭"
+                              aria-label={`关闭 ${s.alias}`}
+                              className="w-5 h-5 rounded-[3px] flex items-center justify-center opacity-0 group-hover:opacity-80 group-focus-within:opacity-100 focus-visible:opacity-100 hover:opacity-100! hover:bg-[var(--swiss-active)] cursor-pointer shrink-0"
+                              data-tooltip="关闭"
+                              data-tooltip-side="top"
                             >
                               <X className="w-3 h-3" />
                             </button>

@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import { computeThumbMetrics, ratioToTopRow } from "./scrollMath";
 
 interface VirtualScrollbarProps {
+  disabled?: boolean;
   totalRows: number;
   visibleRowCapacity: number;
   topRow: number;
@@ -10,6 +11,7 @@ interface VirtualScrollbarProps {
 }
 
 export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
+  disabled = false,
   totalRows,
   visibleRowCapacity,
   topRow,
@@ -19,11 +21,11 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
   const trackRef = useRef<HTMLDivElement>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       dragCleanupRef.current?.();
     };
-  }, []);
+  }, [disabled]);
 
   const { thumbSize, thumbTop, scrollable } = computeThumbMetrics(
     height,
@@ -49,6 +51,7 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
   const travel = Math.max(1, height - thumbSize);
 
   const handleThumbMouseDown = (e: React.MouseEvent) => {
+    if (disabled) return;
     e.preventDefault();
     e.stopPropagation();
     const startY = e.clientY;
@@ -71,6 +74,7 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
   };
 
   const handleTrackMouseDown = (e: React.MouseEvent) => {
+    if (disabled) return;
     if (!trackRef.current) return;
     const rect = trackRef.current.getBoundingClientRect();
     const clickY = e.clientY - rect.top - thumbSize / 2;
@@ -80,7 +84,7 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
 
   return (
     <div
-      ref={trackRef}
+      ref={trackRef} aria-disabled={disabled}
       onMouseDown={handleTrackMouseDown}
       className="relative w-2.5 shrink-0 cursor-pointer border-l select-none"
       style={{
@@ -103,6 +107,7 @@ export const VirtualScrollbar: React.FC<VirtualScrollbarProps> = ({
 };
 
 interface HorizontalScrollbarProps {
+  disabled?: boolean;
   totalWidth: number;
   viewportWidth: number;
   scrollLeft: number;
@@ -110,6 +115,7 @@ interface HorizontalScrollbarProps {
 }
 
 export const HorizontalScrollbar: React.FC<HorizontalScrollbarProps> = ({
+  disabled = false,
   totalWidth,
   viewportWidth,
   scrollLeft,
@@ -118,16 +124,17 @@ export const HorizontalScrollbar: React.FC<HorizontalScrollbarProps> = ({
   const trackRef = useRef<HTMLDivElement>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       dragCleanupRef.current?.();
     };
-  }, []);
+  }, [disabled]);
 
   const maxScroll = Math.max(0, totalWidth - viewportWidth);
   if (maxScroll <= 0) return null;
 
   const handleTrackMouseDown = (e: React.MouseEvent) => {
+    if (disabled) return;
     const el = trackRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -140,6 +147,7 @@ export const HorizontalScrollbar: React.FC<HorizontalScrollbarProps> = ({
   };
 
   const handleThumbMouseDown = (e: React.MouseEvent) => {
+    if (disabled) return;
     e.preventDefault();
     e.stopPropagation();
     const el = trackRef.current;
@@ -177,7 +185,7 @@ export const HorizontalScrollbar: React.FC<HorizontalScrollbarProps> = ({
       }}
     >
       <div
-        ref={trackRef}
+        ref={trackRef} aria-disabled={disabled}
         onMouseDown={handleTrackMouseDown}
         className="relative flex-1 h-full cursor-pointer"
       >

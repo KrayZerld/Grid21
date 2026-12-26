@@ -220,6 +220,42 @@ fn apply_history_entry(
     is_undo: bool,
 ) -> GridResult<()> {
     match entry {
+        UndoEntry::PasteBatch {
+            original_rows,
+            added,
+            changes,
+        } => {
+            let meta = inner
+                .sheets
+                .iter_mut()
+                .find(|s| s.sheet_id == sheet_id)
+                .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
+            WorkspaceManager::ensure_no_active_view(meta, "撤销或重做跨表尾粘贴")?;
+            let end = original_rows + added;
+            if meta.total_rows != if is_undo { end } else { *original_rows } {
+                return Err(GridError::InvalidArgument("工作表行数已变化".into()));
+            }
+            let delta = inner.deltas.entry(sheet_id.to_string()).or_default();
+            if is_undo {
+                inner.conn.execute_batch(&format!(
+                    "DELETE FROM {} WHERE __rid >= {original_rows}",
+                    quote_ident(&WorkspaceManager::phys_table_name(sheet_id))
+                ))?;
+                delta.pending.retain(|rid, _| rid < original_rows);
+                for ch in changes.iter().filter(|ch| ch.orig_rid < *original_rows) {
+                    delta.set_override(ch.orig_rid, ch.col_id.clone(), ch.old_val.clone());
+                }
+                meta.total_rows = *original_rows;
+            } else {
+                super::rows::append_blank_rows(&inner.conn, meta, *added)?;
+                for ch in changes {
+                    delta.set_override(ch.orig_rid, ch.col_id.clone(), ch.new_val.clone());
+                }
+                meta.total_rows = end;
+            }
+            meta.visible_rows = meta.total_rows;
+            meta.is_dirty = true;
+        }
         UndoEntry::CellBatch(changes) => {
             let delta = inner.deltas.entry(sheet_id.to_string()).or_default();
             if is_undo {

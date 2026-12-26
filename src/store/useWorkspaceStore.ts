@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api } from "../api/tauri";
+import { api, type AppUpdateInfo } from "../api/tauri";
 import {
   formatError,
   isTauriRuntime,
@@ -24,7 +24,7 @@ export type ModalKind =
   | "export"
   | "reload"
   | "findReplace"
-  | "about"
+  | "gotoCoord"
   | "closeConfirm";
 
 export interface HeavyOpPrompt {
@@ -44,6 +44,8 @@ interface WorkspaceStore {
   // 仅后端元数据替换时更新，调整本地列宽不会使在途编辑失效。
   sheetEpochs: Record<string, number>;
   activeSheetId: string | null;
+  committedViewportSheetId: string | null;
+  setCommittedViewportSheetId: (id: string | null) => void;
   previousSheetId: string | null;
   selection: GridSelection;
   activeCellValue: string;
@@ -60,7 +62,12 @@ interface WorkspaceStore {
   showNullBadge: boolean;
   rowHeight: 30 | 36;
   settingsOpen: boolean;
+  aboutOpen: boolean;
+  updateInfo: AppUpdateInfo | null;
+  checkingUpdate: boolean;
+  updateCheckError: string | null;
   pinnedSheetIds: string[];
+  recentTopSheetIds: string[];
   sidebarOpen: boolean;
   sidebarWidth: number;
   commandPaletteOpen: boolean;
@@ -94,6 +101,10 @@ interface WorkspaceStore {
   setRowHeight: (h: 30 | 36) => void;
   setSettingsOpen: (open: boolean) => void;
   toggleSettings: () => void;
+  setAboutOpen: (open: boolean) => void;
+  toggleAbout: () => void;
+  checkAppUpdate: () => Promise<void>;
+  openReleaseUrl: (url: string) => Promise<void>;
   togglePinSheet: (sheetId: string) => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
@@ -131,10 +142,22 @@ function mergePreservedColumnWidths(prevSheets: SheetMeta[], incoming: SheetMeta
   return changed ? { ...incoming, columns: mergedCols } : incoming;
 }
 
-/** 计算右侧栏顶部最多 N 行展示表：已置顶表（最近置顶在前）+ 未置顶表（最新打开倒序） */
+export function openFirstDirtyExport() {
+  const { sheets, setActiveModal } = useWorkspaceStore.getState();
+  const first = sheets.find((sheet) => sheet.isDirty);
+  if (first) setActiveModal("export", first.sheetId);
+}
+
+export function dirtySheetsForExport(sheets: SheetMeta[]) {
+  return sheets.filter((sheet) => sheet.isDirty);
+}
+
+/** 计算右侧栏顶部最多 N 行展示表：已置顶表（稳居最前）+ 未置顶表（按最近打开/栏外激活顺序） */
 export function selectTopSidebarSheets(
   sheets: SheetMeta[],
   pinnedSheetIds: string[],
+  recentTopSheetIds: string[] = [],
+  activeSheetId: string | null = null,
   limit = 3
 ): SheetMeta[] {
   if (sheets.length === 0 || limit <= 0) return [];
@@ -147,6 +170,26 @@ export function selectTopSidebarSheets(
   const included = new Set<string>();
 
   for (const id of pinnedSheetIds) {
+    const sheet = byId.get(id);
+    if (sheet && !included.has(id)) {
+      result.push(sheet);
+      included.add(id);
+      if (result.length >= limit) break;
+    }
+  }
+
+  // 若已置顶满 limit 张表，且当前激活表不在顶部栏位中，临时占最后一行以保证当前表可见
+  if (result.length >= limit) {
+    if (activeSheetId && !included.has(activeSheetId)) {
+      const active = byId.get(activeSheetId);
+      if (active) {
+        result[limit - 1] = active;
+      }
+    }
+    return result;
+  }
+
+  for (const id of recentTopSheetIds) {
     const sheet = byId.get(id);
     if (sheet && !included.has(id)) {
       result.push(sheet);
@@ -165,6 +208,26 @@ export function selectTopSidebarSheets(
   }
 
   return result;
+}
+
+/** 若激活表不在当前顶部 3 栏中，则将其推进到未置顶展示序的最前面；已在顶部 3 栏中则保持顺序不跳动 */
+function promoteActiveIfOutsideTop(
+  sheets: SheetMeta[],
+  pinnedSheetIds: string[],
+  recentTopSheetIds: string[],
+  activeId: string | null,
+  limit = 3
+): string[] {
+  const validIds = new Set(sheets.map((s) => s.sheetId));
+  const cleaned = recentTopSheetIds.filter((id) => validIds.has(id));
+  if (!activeId || !validIds.has(activeId) || pinnedSheetIds.includes(activeId)) {
+    return cleaned;
+  }
+  const currentTop = selectTopSidebarSheets(sheets, pinnedSheetIds, cleaned, null, limit);
+  if (currentTop.some((s) => s.sheetId === activeId)) {
+    return cleaned;
+  }
+  return [activeId, ...cleaned.filter((id) => id !== activeId)];
 }
 
 function selectionInvalid(state: WorkspaceStore, sheet: SheetMeta | undefined) {
@@ -200,10 +263,12 @@ let themePrefVersion = 0;
 let rowHeightPrefVersion = 0;
 let showNullBadgePrefVersion = 0;
 
-export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
+export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   sheets: [],
   sheetEpochs: {},
   activeSheetId: null,
+  committedViewportSheetId: null,
+  setCommittedViewportSheetId: (id) => set({ committedViewportSheetId: id }),
   previousSheetId: null,
   ...resetSheetSelection(),
   gridVersion: 0,
@@ -217,7 +282,12 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   showNullBadge: true,
   rowHeight: 30,
   settingsOpen: false,
+  aboutOpen: false,
+  updateInfo: null,
+  checkingUpdate: false,
+  updateCheckError: null,
   pinnedSheetIds: [],
+  recentTopSheetIds: [],
   sidebarOpen: true,
   sidebarWidth: 244,
   commandPaletteOpen: false,
@@ -277,6 +347,24 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
         nextPrevious = null;
       }
 
+      const closeModal = state.activeModal === "findReplace" || state.activeModal === "gotoCoord"
+        ? !nextActive
+        : state.modalSheetId && !hasSheet(state.modalSheetId);
+      const nextPinned = state.pinnedSheetIds.filter((id) => hasSheet(id));
+      const prevIds = new Set(state.sheets.map((s) => s.sheetId));
+      const newlyAddedIds = mergedSheets
+        .filter((s) => !prevIds.has(s.sheetId))
+        .map((s) => s.sheetId)
+        .reverse();
+      const baseRecent = [
+        ...newlyAddedIds,
+        ...state.recentTopSheetIds.filter((id) => hasSheet(id) && !newlyAddedIds.includes(id)),
+      ];
+      const nextRecent =
+        nextActive !== state.activeSheetId
+          ? promoteActiveIfOutsideTop(mergedSheets, nextPinned, baseRecent, nextActive)
+          : baseRecent;
+
       return {
         sheets: mergedSheets,
         lastFormulaHint: state.lastFormulaHint && mergedSheets.some(
@@ -286,12 +374,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
           previous.has(s) ? state.sheetEpochs[s.sheetId] : state.gridVersion + 1,
         ])),
         ...(selectionInvalid(state, mergedSheets.find((s) => s.sheetId === nextActive)) ? resetSheetSelection() : {}),
-        ...(state.modalSheetId && !hasSheet(state.modalSheetId)
+        ...(closeModal
           ? { activeModal: null, modalSheetId: null, modalInstance: state.modalInstance + 1 }
           : {}),
         activeSheetId: nextActive,
         previousSheetId: nextPrevious,
-        pinnedSheetIds: state.pinnedSheetIds.filter((id) => hasSheet(id)),
+        pinnedSheetIds: nextPinned,
+        recentTopSheetIds: nextRecent,
         gridVersion: state.gridVersion + 1,
       };
     }),
@@ -322,6 +411,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
         nextPrevious = null;
       }
 
+      const baseRecent =
+        idx < 0
+          ? [merged.sheetId, ...state.recentTopSheetIds.filter((id) => id !== merged.sheetId)]
+          : state.recentTopSheetIds;
+      const nextRecent =
+        activate && nextActive !== state.activeSheetId
+          ? promoteActiveIfOutsideTop(next, state.pinnedSheetIds, baseRecent, nextActive)
+          : baseRecent;
+
       return {
         sheets: next,
         lastFormulaHint: state.lastFormulaHint?.sheetId === merged.sheetId
@@ -331,7 +429,10 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
         ...(selectionInvalid(state, next.find((s) => s.sheetId === nextActive)) ? resetSheetSelection() : {}),
         activeSheetId: nextActive,
         previousSheetId: nextPrevious,
-        ...(activate && (options?.closeSettings ?? true) ? { settingsOpen: false } : {}),
+        recentTopSheetIds: nextRecent,
+        ...(activate && (options?.closeSettings ?? true)
+          ? { settingsOpen: false, aboutOpen: false }
+          : {}),
         gridVersion: state.gridVersion + 1,
       };
     }),
@@ -339,7 +440,9 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
   setActiveSheetId: (id) =>
     set((state) => {
       if (id === state.activeSheetId) {
-        return state.settingsOpen ? { settingsOpen: false } : state;
+        return state.settingsOpen || state.aboutOpen
+          ? { settingsOpen: false, aboutOpen: false }
+          : state;
       }
       const nextPrevious =
         id !== null &&
@@ -347,10 +450,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
         state.sheets.some((s) => s.sheetId === state.activeSheetId)
           ? state.activeSheetId
           : null;
+      const nextRecent = promoteActiveIfOutsideTop(
+        state.sheets,
+        state.pinnedSheetIds,
+        state.recentTopSheetIds,
+        id
+      );
       return {
         activeSheetId: id,
         previousSheetId: nextPrevious,
+        recentTopSheetIds: nextRecent,
         settingsOpen: false,
+        aboutOpen: false,
         ...resetSheetSelection(),
         gridVersion: state.gridVersion + 1,
       };
@@ -405,8 +516,51 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
       });
     }
   },
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
-  toggleSettings: () => set((state) => ({ settingsOpen: !state.settingsOpen })),
+  setSettingsOpen: (settingsOpen) =>
+    set((state) => ({
+      settingsOpen,
+      aboutOpen: settingsOpen ? false : state.aboutOpen,
+    })),
+  toggleSettings: () =>
+    set((state) => ({
+      settingsOpen: !state.settingsOpen,
+      aboutOpen: false,
+    })),
+  setAboutOpen: (aboutOpen) =>
+    set((state) => ({
+      aboutOpen,
+      settingsOpen: aboutOpen ? false : state.settingsOpen,
+    })),
+  toggleAbout: () =>
+    set((state) => ({
+      aboutOpen: !state.aboutOpen,
+      settingsOpen: false,
+    })),
+  checkAppUpdate: async () => {
+    if (!isTauriRuntime() || get().checkingUpdate) return;
+    set({ checkingUpdate: true, updateCheckError: null });
+    try {
+      const info = await api.checkAppUpdate();
+      set({ updateInfo: info, checkingUpdate: false, updateCheckError: null });
+      if (info.hasUpdate) {
+        useToastStore.getState().pushToast("info", `发现新版本 v${info.latestVersion}`);
+      } else {
+        useToastStore.getState().pushToast("success", `当前已是最新版本 v${info.currentVersion}`);
+      }
+    } catch (err) {
+      const msg = formatError(err, "检查更新失败").message;
+      set({ checkingUpdate: false, updateInfo: null, updateCheckError: msg });
+      useToastStore.getState().pushToast("error", msg);
+    }
+  },
+  openReleaseUrl: async (url) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await api.openReleaseUrl(url);
+    } catch (err) {
+      useToastStore.getState().pushToast("error", formatError(err, "打开下载页失败").message);
+    }
+  },
   togglePinSheet: (sheetId) =>
     set((state) => {
       if (!state.sheets.some((s) => s.sheetId === sheetId)) return state;

@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/tauri";
 import { useToastStore } from "../shell";
-import { requestCloseSheet } from "../features/workspace/workspaceActions";
+import { viewportFrameKey } from "../features/grid/useGridViewport";
+import { submitFormulaBarDraft } from "../features/workspace/FormulaPreviewBar";
+import { requestCloseSheet, requestDeleteSelectedRows } from "../features/workspace/workspaceActions";
 import { requestAutofill } from "../features/grid/autofill";
+import { resolveParquetNames } from "../features/modals/parquetNames";
 import { currentPreview, loadReloadPreview, scheduleReloadPreview } from "../features/modals/reloadPreview";
 import { beginCellDraft, commitCellDraft, pasteClipboard } from "../features/grid/cellEditing";
-import { mapTemplateFields } from "../features/modals/exportTemplate";
-import { selectTopSidebarSheets, useWorkspaceStore } from "./useWorkspaceStore";
+import { dirtySheetsForExport, openFirstDirtyExport, selectTopSidebarSheets, useWorkspaceStore } from "./useWorkspaceStore";
 import type { SheetMeta } from "../types/grid";
 
 function makeSheet(sheetId: string, alias: string, colWidth = 140): SheetMeta {
@@ -29,41 +31,23 @@ function makeSheet(sheetId: string, alias: string, colWidth = 140): SheetMeta {
   };
 }
 
-describe("export template matching", () => {
-  const columns = makeSheet("a", "a").columns;
-  const saved = {
-    colId: "c0", outputName: "id", included: true, forceText: true,
-    dateFormat: null, decimalPlaces: null,
-  };
-
-  it("restores order and aliases by source name after the input columns change places", () => {
-    const switched = [{ ...columns[1], colId: "c0" }, { ...columns[0], colId: "c1" }];
-    const { fields, unmatched } = mapTemplateFields(switched, [
-      { ...saved, sourceName: "id", outputName: "Order ID" },
-      { ...saved, sourceName: "name", colId: "c1", outputName: "customer", included: false },
-    ]);
-    expect(unmatched).toBe(0);
-    expect(fields.map((f) => [f.colId, f.outputName, f.included])).toEqual([
-      ["c1", "Order ID", true], ["c0", "customer", false],
-    ]);
+describe("resolveParquetNames", () => {
+  it("reserves later original names and already allocated suffixes", () => {
+    expect(resolveParquetNames(["ID", "id", "Id", "ID_2", "id_2", "id_4"]))
+      .toEqual(["ID", "id_3", "Id_5", "ID_2", "id_2_2", "id_4"]);
   });
 
-  it("uses only unambiguous names for legacy fields and excludes unrelated columns", () => {
-    const result = mapTemplateFields(columns, [
-      { ...saved, colId: "c1" }, { ...saved, outputName: "amount" },
-    ]);
-    expect(result).toMatchObject({ unmatched: 1, excluded: 1, legacy: true });
-    expect(result.fields.filter((f) => f.included).map((f) => f.colId)).toEqual(["c0"]);
-  });
-
-  it("does not guess when either side has duplicate source names", () => {
-    const repeated = mapTemplateFields(columns, [saved, { ...saved, colId: "c1" }]);
-    expect(repeated.fields.some((f) => f.included)).toBe(false);
-    const ambiguous = mapTemplateFields(columns.map((c) => ({ ...c, name: "id" })), [saved]);
-    expect(ambiguous.fields.some((f) => f.included)).toBe(false);
-    expect(ambiguous.unmatched).toBe(1);
+  it("folds only ASCII letters and preserves the first spelling", () => {
+    expect(resolveParquetNames(["É", "é", "列A", "列a", "列a"]))
+      .toEqual(["É", "é", "列A", "列a_2", "列a_3"]);
   });
 });
+
+function topIdsFromStore() {
+  const s = useWorkspaceStore.getState();
+  return selectTopSidebarSheets(s.sheets, s.pinnedSheetIds, s.recentTopSheetIds, s.activeSheetId)
+    .map((sheet) => sheet.sheetId);
+}
 
 describe("useWorkspaceStore", () => {
   afterEach(() => {
@@ -80,6 +64,7 @@ describe("useWorkspaceStore", () => {
       scrollRequest: null,
       sheets: [],
       activeSheetId: null,
+      committedViewportSheetId: null,
       previousSheetId: null,
       selection: { anchorRow: 0, anchorCol: 0, focusRow: 0, focusCol: 0 },
       activeCellValue: "",
@@ -92,10 +77,67 @@ describe("useWorkspaceStore", () => {
       gridVersion: 0,
       settingsOpen: false,
       pinnedSheetIds: [],
+      recentTopSheetIds: [],
       progress: null,
       progressTasks: {},
     });
     useToastStore.getState().clearToasts();
+  });
+
+  it.each(["selection", "revision", "epoch", "switch", "ready"])("guards delete confirmation against %s", async (change) => {
+    vi.stubGlobal("window", { setTimeout: vi.fn() });
+    const sheet = makeSheet("b", "订单");
+    const remove = vi.spyOn(api, "deleteRows").mockResolvedValue(sheet);
+    useWorkspaceStore.setState({
+      sheets: [sheet], activeSheetId: "b", committedViewportSheetId: "a", viewportRevision: 7,
+      selection: { anchorRow: 4, focusRow: 1, anchorCol: 0, focusCol: 0 },
+    });
+    requestDeleteSelectedRows(sheet);
+    expect(useWorkspaceStore.getState().heavyOpPrompt).toBeNull();
+    useWorkspaceStore.setState({ committedViewportSheetId: "b" });
+    requestDeleteSelectedRows(sheet);
+    const prompt = useWorkspaceStore.getState().heavyOpPrompt!;
+    expect(prompt.description).toContain("「订单」第 2 ~ 5 行");
+    if (change === "selection") useWorkspaceStore.setState({ selection: { ...useWorkspaceStore.getState().selection, focusCol: 1 } });
+    if (change === "revision") useWorkspaceStore.setState({ viewportRevision: 8 });
+    if (change === "epoch") useWorkspaceStore.setState({ sheetEpochs: { b: 1 } });
+    if (change === "switch") useWorkspaceStore.setState({ activeSheetId: "a" });
+    await prompt.onConfirm();
+    if (change === "ready") expect(remove).toHaveBeenCalledWith("b", 1, 4, 7);
+    else expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("ends the formula bar session before IPC and preserves the next draft", async () => {
+    const sheet = makeSheet("a", "表");
+    useWorkspaceStore.setState({ sheets: [sheet], activeSheetId: "a" });
+    const selection = useWorkspaceStore.getState().selection;
+    const draft = beginCellDraft("a", 0, 0, "c0", { loaded: true, value: "1", revision: 2 })!;
+    const editing = { current: { draft, selection } };
+    const blur = vi.fn(() => expect(editing.current).toBeNull());
+    let resolve!: (value: Awaited<ReturnType<typeof api.editCells>>) => void;
+    vi.spyOn(api, "editCells").mockImplementation(() => new Promise((done) => { resolve = done; }));
+    const request = submitFormulaBarDraft(editing, { current: { blur } as unknown as HTMLInputElement }, "2", true);
+    expect(blur).toHaveBeenCalledOnce();
+    editing.current = { draft: { ...draft, value: "3" }, selection };
+    resolve({ sheet, revision: 3, resolvedValues: ["2"], formulaHint: null });
+    await request;
+    expect(blur).toHaveBeenCalledOnce();
+    expect(editing.current.draft.value).toBe("3");
+  });
+
+  it("invalidates viewport offsets on reorder but retains them on resize", () => {
+    const sheet = makeSheet("a", "表");
+    expect(viewportFrameKey(sheet)).toBe(viewportFrameKey(makeSheet("a", "表", 400)));
+    expect(viewportFrameKey(sheet)).not.toBe(viewportFrameKey({ ...sheet, columns: [...sheet.columns].reverse() }));
+  });
+
+  it.each([1, 2])("targets the first of %i dirty sheets even when a clean sheet is active", (count) => {
+    const sheets = [makeSheet("a", "clean"), ...["b", "c"].slice(0, count).map((id) => ({ ...makeSheet(id, id), isDirty: true }))];
+    useWorkspaceStore.setState({ sheets, activeSheetId: "a" });
+    const dirty = dirtySheetsForExport(sheets);
+    expect(dirty.map((s) => s.alias)).toEqual(["b", "c"].slice(0, count));
+    openFirstDirtyExport();
+    expect(useWorkspaceStore.getState().modalSheetId).toBe("b");
   });
 
   it.each([4, null])("clears the view without reusing fill coordinates (end %s)", async (end) => {
@@ -465,10 +507,10 @@ describe("useWorkspaceStore", () => {
     const store = useWorkspaceStore.getState();
     store.setSheets([a, b], "a");
     store.setSelection({ anchorRow: 4, anchorCol: 0, focusRow: 4, focusCol: 0 });
-    const draft = beginCellDraft("a", 4, 0, "c0", { loaded: true, revision: 7, value: "1" }, "=1+1");
+    const draft = beginCellDraft("a", 4, 0, "c0", { loaded: true, revision: 7, value: "1" }, "2");
     if (!draft) throw new Error("expected a loaded cell");
     vi.spyOn(api, "editCells").mockResolvedValue({
-      sheet: { ...a, isDirty: true }, revision: 1, resolvedValues: ["2"], formulaHint: "=1+1",
+      sheet: { ...a, isDirty: true }, revision: 1, resolvedValues: ["2"], formulaHint: null,
     });
     const pending = commitCellDraft(draft, useWorkspaceStore.getState().selection, "down");
     if (action === "close") store.setSheets([b]);
@@ -488,25 +530,39 @@ describe("useWorkspaceStore", () => {
     );
   });
 
-  it("keeps widths, undo state and formula hints when resized during an edit", async () => {
+  it("applies column formula on explicit submit and ignores implicit blur", async () => {
     vi.stubGlobal("window", { setTimeout: vi.fn() });
     const sheet = makeSheet("a", "a");
     const store = useWorkspaceStore.getState();
     store.setSheets([sheet]);
     const draft = beginCellDraft("a", 0, 0, "c0", { loaded: true, revision: 0, value: "1" }, "=1+1");
     if (!draft) throw new Error("expected a loaded cell");
-    const edit = vi.spyOn(api, "editCells").mockResolvedValue({
-      sheet: { ...sheet, isDirty: true, canUndo: true }, revision: 1, resolvedValues: ["2"], formulaHint: "=1+1",
+    const applyFormula = vi.spyOn(api, "applyColumnFormula").mockResolvedValue({
+      sheet: { ...sheet, isDirty: true, canUndo: false },
+      filledRows: 10,
+      patternDesc: "列级公式 =1+1",
+      usedVectorizedSql: true,
+      elapsedMs: 1.5,
     });
-    const pending = commitCellDraft(draft, useWorkspaceStore.getState().selection, "none");
+
+    // Blur (explicitSubmit=false) must NOT overwrite the column
+    await commitCellDraft(draft, useWorkspaceStore.getState().selection, "none", { explicitSubmit: false });
+    expect(applyFormula).not.toHaveBeenCalled();
+
+    // Enter (explicitSubmit=true) applies the column formula and preserves resized widths
+    const pending = commitCellDraft(draft, useWorkspaceStore.getState().selection, "none", { explicitSubmit: true });
     store.updateColumnWidthLocal("a", "c0", 260);
     await pending;
     const state = useWorkspaceStore.getState();
-    expect(edit).toHaveBeenCalledWith("a", [{ viewRow: 0, colId: "c0", value: "=1+1" }], 0);
-    expect(state.sheets[0]).toMatchObject({ isDirty: true, canUndo: true });
+    expect(applyFormula).toHaveBeenCalledWith({
+      sheetId: "a",
+      expectedRevision: 0,
+      colId: "c0",
+      formulaExpr: "=1+1",
+    });
+    expect(state.sheets[0]).toMatchObject({ isDirty: true, canUndo: false });
     expect(state.sheets[0].columns[0].width).toBe(260);
-    expect(state.lastFormulaHint?.expr).toBe("=1+1");
-    expect(useToastStore.getState().toasts.at(-1)?.kind).toBe("info");
+    expect(useToastStore.getState().toasts.at(-1)?.kind).toBe("success");
   });
 
   it("does not move the selection or update metadata on a stale edit", async () => {
@@ -617,7 +673,45 @@ describe("useWorkspaceStore", () => {
     expect(useWorkspaceStore.getState().previousSheetId).toBeNull();
   });
 
-  it("orders top sidebar sheets by pinned (most recently pinned first) then latest opened without hoisting active sheet", () => {
+  it.each(["gotoCoord", "findReplace"] as const)("keeps %s until the last sheet closes", (modal) => {
+    const store = useWorkspaceStore.getState();
+    const b = makeSheet("b", "B");
+    store.setSheets([makeSheet("a", "A"), b], "a");
+    store.setActiveModal(modal);
+    const { modalInstance } = useWorkspaceStore.getState();
+    store.setSheets([b]);
+    expect(useWorkspaceStore.getState()).toMatchObject({ activeModal: modal, modalInstance });
+    store.setSheets([]);
+    expect(useWorkspaceStore.getState()).toMatchObject({
+      activeModal: null, modalSheetId: null, modalInstance: modalInstance + 1,
+    });
+  });
+
+  it("restores the previous sheet and removes the promoted off-top sheet on close", () => {
+    const store = useWorkspaceStore.getState();
+    const sheets = ["a", "b", "c", "d"].map((id) => makeSheet(id, id));
+    store.setSheets(sheets, "d");
+    store.setActiveSheetId("a");
+    expect(topIdsFromStore()).toEqual(["a", "d", "c"]);
+    store.setSheets(sheets.slice(1));
+    expect(useWorkspaceStore.getState().activeSheetId).toBe("d");
+    expect(useWorkspaceStore.getState().recentTopSheetIds).not.toContain("a");
+    expect(topIdsFromStore()).toEqual(["d", "c", "b"]);
+  });
+
+  it("restores recent order after consecutive unpins without duplicating rows", () => {
+    const store = useWorkspaceStore.getState();
+    store.setSheets(["a", "b", "c", "d"].map((id) => makeSheet(id, id)), "d");
+    store.togglePinSheet("a");
+    store.togglePinSheet("b");
+    expect(topIdsFromStore()).toEqual(["b", "a", "d"]);
+    store.togglePinSheet("a");
+    expect(topIdsFromStore()).toEqual(["b", "d", "c"]);
+    store.togglePinSheet("b");
+    expect(topIdsFromStore()).toEqual(["d", "c", "b"]);
+  });
+
+  it("defaults to pins then reverse opening order when recent and active arguments are omitted", () => {
     const store = useWorkspaceStore.getState();
     const s1 = makeSheet("s_1", "one");
     const s2 = makeSheet("s_2", "two");
@@ -686,6 +780,52 @@ describe("useWorkspaceStore", () => {
         useWorkspaceStore.getState().pinnedSheetIds
       ).map((s) => s.sheetId)
     ).toEqual(["s_4", "s_3", "s_2"]);
+  });
+
+  it("promotes an activated off-top sheet into the first unpinned row and keeps order stable on in-top clicks", () => {
+    const s1 = makeSheet("s_1", "one");
+    const s2 = makeSheet("s_2", "two");
+    const s3 = makeSheet("s_3", "three");
+    const s4 = makeSheet("s_4", "four");
+    const s5 = makeSheet("s_5", "five");
+    const store = useWorkspaceStore.getState();
+    store.setSheets([s1, s2, s3, s4, s5], "s_5");
+
+    const topIds = () => {
+      const st = useWorkspaceStore.getState();
+      return selectTopSidebarSheets(
+        st.sheets,
+        st.pinnedSheetIds,
+        st.recentTopSheetIds,
+        st.activeSheetId,
+        3
+      ).map((s) => s.sheetId);
+    };
+
+    expect(topIds()).toEqual(["s_5", "s_4", "s_3"]);
+
+    // 激活栏外表 s_1 -> 插入第 1 行
+    store.setActiveSheetId("s_1");
+    expect(topIds()).toEqual(["s_1", "s_5", "s_4"]);
+
+    // 点击栏内已有表 s_5 -> 保持当前顺序，s_1 留在顶部
+    store.setActiveSheetId("s_5");
+    expect(topIds()).toEqual(["s_1", "s_5", "s_4"]);
+
+    // 有置顶表 s_2 时，激活栏外 s_3 -> 紧跟在置顶表后的第一行
+    store.togglePinSheet("s_2");
+    expect(topIds()).toEqual(["s_2", "s_1", "s_5"]);
+    store.setActiveSheetId("s_3");
+    expect(topIds()).toEqual(["s_2", "s_3", "s_1"]);
+
+    // 置顶满 3 张表时，激活栏外 s_4 -> 临时占第 3 行；切回置顶表后恢复
+    store.togglePinSheet("s_1");
+    store.togglePinSheet("s_5");
+    expect(topIds()).toEqual(["s_5", "s_1", "s_3"]);
+    store.setActiveSheetId("s_4");
+    expect(topIds()).toEqual(["s_5", "s_1", "s_4"]);
+    store.setActiveSheetId("s_5");
+    expect(topIds()).toEqual(["s_5", "s_1", "s_2"]);
   });
 
   it("activates a SQL result without interrupting settings when requested", () => {
