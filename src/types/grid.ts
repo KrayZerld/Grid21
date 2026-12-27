@@ -325,6 +325,45 @@ export interface GroupByResult {
   elapsedMs: number;
 }
 
+export interface DiffKeyPair {
+  leftColId: string;
+  rightColId: string;
+}
+
+export interface DiffCompareCol {
+  leftColId: string;
+  rightColId: string;
+  label?: string | null;
+}
+
+export interface SheetDiffRequest {
+  operationId?: string | null;
+  leftSheetId: string;
+  rightSheetId: string;
+  keys: DiffKeyPair[];
+  compareCols: DiffCompareCol[];
+  castKeysAsText: boolean;
+  trimKeys: boolean;
+  trimValues: boolean;
+  emptyAsNull: boolean;
+  onlyDifferences: boolean;
+  floatAbsTolerance?: number | null;
+  floatRelTolerance?: number | null;
+  outputSheetName?: string | null;
+}
+
+export interface SheetDiffResult {
+  sheet: SheetMeta;
+  leftRows: number;
+  rightRows: number;
+  addedRows: number;
+  removedRows: number;
+  changedRows: number;
+  unchangedRows: number;
+  outputRows: number;
+  elapsedMs: number;
+}
+
 export interface ExportFieldConfig {
   colId: string;
   outputName: string;

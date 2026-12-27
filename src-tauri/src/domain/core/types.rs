@@ -204,6 +204,54 @@ pub struct SheetMeta {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DiffKeyPair {
+    pub left_col_id: String,
+    pub right_col_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffCompareCol {
+    pub left_col_id: String,
+    pub right_col_id: String,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetDiffRequest {
+    pub operation_id: Option<String>,
+    pub left_sheet_id: String,
+    pub right_sheet_id: String,
+    pub keys: Vec<DiffKeyPair>,
+    pub compare_cols: Vec<DiffCompareCol>,
+    pub cast_keys_as_text: bool,
+    #[serde(default)]
+    pub trim_keys: bool,
+    pub trim_values: bool,
+    pub empty_as_null: bool,
+    pub only_differences: bool,
+    pub float_abs_tolerance: Option<f64>,
+    pub float_rel_tolerance: Option<f64>,
+    pub output_sheet_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetDiffResult {
+    pub sheet: SheetMeta,
+    pub left_rows: u64,
+    pub right_rows: u64,
+    pub added_rows: u64,
+    pub removed_rows: u64,
+    pub changed_rows: u64,
+    pub unchanged_rows: u64,
+    pub output_rows: u64,
+    pub elapsed_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GroupByAggSpec {
     pub func: String,
     pub col_id: Option<String>,

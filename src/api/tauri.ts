@@ -29,6 +29,8 @@ import type {
   ReloadPreviewResponse,
   ReplaceResult,
   SelectionStats,
+  SheetDiffRequest,
+  SheetDiffResult,
   SheetMeta,
   SortSpec,
   SplitColumnRequest,
@@ -258,6 +260,8 @@ export const api = {
     invoke<ColumnTransformResult>("concat_columns", { request }),
   runGroupBy: (request: GroupByRequest) =>
     invoke<GroupByResult>("run_group_by", { request }),
+  runSheetDiff: (request: SheetDiffRequest) =>
+    invoke<SheetDiffResult>("run_sheet_diff", { request }),
   cancelOperation: (operationId: string) =>
     invoke<boolean>("cancel_operation", { operationId }),
   runExport: (config: ExportConfig) => invoke<ExportResult>("run_export", { config }),

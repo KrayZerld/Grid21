@@ -5,6 +5,7 @@ import {
   FileOutput,
   FilterX,
   FolderOpen,
+  GitCompareArrows,
   GitMerge,
   Layers,
   PanelRight,
@@ -210,6 +211,18 @@ export const TopToolbar: React.FC = () => {
                   >
                     <Sigma className="w-3.5 h-3.5 stroke-[1.75]" />
                     <span>汇总</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!ready || sheets.length < 2}
+                    onClick={() => setActiveModal("sheetDiff")}
+                    data-tooltip="双表主键对账 / 差异对比 (Sheet Diff)"
+                    data-tooltip-side="bottom"
+                    className={actionCellBtn}
+                  >
+                    <GitCompareArrows className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <span>对账</span>
                   </button>
 
                   <button

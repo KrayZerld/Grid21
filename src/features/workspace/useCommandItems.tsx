@@ -7,6 +7,7 @@ import {
   FileOutput,
   FilterX,
   FolderOpen,
+  GitCompareArrows,
   GitMerge,
   Info,
   Layers,
@@ -132,6 +133,18 @@ export function useCommandItems(): CommandPaletteItem[] {
           icon: <Sigma className="w-3.5 h-3.5" />,
           run: () => setActiveModal("groupBy", activeSheet.sheetId),
         },
+        ...(sheets.length >= 2
+          ? [
+              {
+                id: "sheet-diff",
+                group: "操作",
+                label: "双表主键对账 / 差异对比",
+                sublabel: "新增 / 删除 / 变更字段核对",
+                icon: <GitCompareArrows className="w-3.5 h-3.5" />,
+                run: () => setActiveModal("sheetDiff"),
+              },
+            ]
+          : []),
         ...(activeSheet.columns.length >= 2
           ? [
               {

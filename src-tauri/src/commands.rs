@@ -1,6 +1,10 @@
 use crate::domain::core::operation::{OperationGuard, OperationRegistry};
 use crate::domain::core::types::{GroupByRequest, GroupByResult};
-use crate::domain::ops::{aggregate, transform};
+use crate::domain::ops::{
+    aggregate,
+    sheet_diff::{self, SheetDiffRequest, SheetDiffResult},
+    transform,
+};
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
@@ -83,6 +87,30 @@ pub type SharedWorkspace = Arc<WorkspaceManager>;
 #[tauri::command]
 pub fn cancel_operation(registry: State<'_, OperationRegistry>, operation_id: String) -> bool {
     registry.cancel(&operation_id)
+}
+
+#[tauri::command]
+pub async fn run_sheet_diff(
+    app: AppHandle,
+    ws: State<'_, SharedWorkspace>,
+    ops: State<'_, OperationRegistry>,
+    request: SheetDiffRequest,
+) -> GridResult<SheetDiffResult> {
+    let guard = ops.register(request.operation_id.clone())?;
+    let task_id = guard.id().to_owned();
+    let worker = app.clone();
+    let ws = Arc::clone(&ws);
+    let result = run_blocking(move || {
+        sheet_diff::run_sheet_diff(&ws, &guard, request, &|stage, pct, detail| {
+            emit_progress(&worker, guard.id(), stage, Some(pct), detail, false)
+        })
+    })
+    .await;
+    match &result {
+        Ok(_) => emit_progress(&app, &task_id, "done", Some(100.0), "对账完成", true),
+        Err(_) => emit_progress(&app, &task_id, "error", None, "对账未完成", true),
+    }
+    result
 }
 
 #[tauri::command]

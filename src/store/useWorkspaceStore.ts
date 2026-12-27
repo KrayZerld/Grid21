@@ -28,6 +28,7 @@ export type ModalKind =
   | "splitColumn"
   | "concatColumns"
   | "groupBy"
+  | "sheetDiff"
   | "closeConfirm";
 
 export interface HeavyOpPrompt {

@@ -6,6 +6,7 @@ pub mod io_import;
 pub mod join_dedup;
 pub mod profile;
 pub mod shared;
+pub mod sheet_diff;
 pub mod sql_console;
 pub mod structure;
 pub mod transform;

@@ -32,6 +32,7 @@ import { GotoCoordModal } from "./features/modals/GotoCoordModal";
 import { GroupByModal } from "./features/modals/GroupByModal";
 import { MergeSheetsModal } from "./features/modals/MergeSheetsModal";
 import { ReloadImportModal } from "./features/modals/ReloadImportModal";
+import { SheetDiffModal } from "./features/modals/SheetDiffModal";
 import { SplitColumnModal } from "./features/modals/SplitColumnModal";
 import { VlookupModal } from "./features/modals/VlookupModal";
 import { SqlConsoleDrawer } from "./features/sql/SqlConsoleDrawer";
@@ -477,6 +478,7 @@ export const App: React.FC = () => {
       {activeModal === "splitColumn" && <SplitColumnModal key={modalInstance} />}
       {activeModal === "concatColumns" && <ConcatColumnsModal key={modalInstance} />}
       {activeModal === "groupBy" && <GroupByModal key={modalInstance} />}
+      {activeModal === "sheetDiff" && <SheetDiffModal key={modalInstance} />}
       <ModalShell
         open={activeModal === "closeConfirm"}
         onClose={() => setActiveModal(null)}
