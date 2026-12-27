@@ -204,6 +204,36 @@ pub struct SheetMeta {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GroupByAggSpec {
+    pub func: String,
+    pub col_id: Option<String>,
+    pub output_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupByRequest {
+    pub operation_id: Option<String>,
+    pub sheet_id: String,
+    pub use_active_view: bool,
+    pub group_by_col_ids: Vec<String>,
+    pub aggregations: Vec<GroupByAggSpec>,
+    pub sort_mode: String,
+    pub output_sheet_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupByResult {
+    pub sheet: SheetMeta,
+    pub source_rows: u64,
+    pub output_rows: u64,
+    pub precision_fallback_cols: Vec<String>,
+    pub elapsed_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ViewportResponse {
     pub revision: u64,
     pub sheet_id: String,

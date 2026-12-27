@@ -1,5 +1,6 @@
 use crate::domain::core::operation::{OperationGuard, OperationRegistry};
-use crate::domain::ops::transform;
+use crate::domain::core::types::{GroupByRequest, GroupByResult};
+use crate::domain::ops::{aggregate, transform};
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
@@ -82,6 +83,30 @@ pub type SharedWorkspace = Arc<WorkspaceManager>;
 #[tauri::command]
 pub fn cancel_operation(registry: State<'_, OperationRegistry>, operation_id: String) -> bool {
     registry.cancel(&operation_id)
+}
+
+#[tauri::command]
+pub async fn run_group_by(
+    app: AppHandle,
+    ws: State<'_, SharedWorkspace>,
+    ops: State<'_, OperationRegistry>,
+    request: GroupByRequest,
+) -> GridResult<GroupByResult> {
+    let guard = ops.register(request.operation_id.clone())?;
+    let task_id = guard.id().to_owned();
+    let worker = app.clone();
+    let ws = Arc::clone(&ws);
+    let result = run_blocking(move || {
+        aggregate::run_group_by(&ws, &guard, request, &|stage, pct, detail| {
+            emit_progress(&worker, guard.id(), stage, Some(pct), detail, false)
+        })
+    })
+    .await;
+    match &result {
+        Ok(_) => emit_progress(&app, &task_id, "done", Some(100.0), "分组汇总完成", true),
+        Err(_) => emit_progress(&app, &task_id, "error", None, "分组汇总未完成", true),
+    }
+    result
 }
 
 async fn run_transform<R: Send + 'static>(

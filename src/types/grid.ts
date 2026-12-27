@@ -292,6 +292,39 @@ export interface ColumnTransformResult {
   elapsedMs: number;
 }
 
+export type GroupByAggFunc =
+  | "count_all"
+  | "count_non_null"
+  | "count_distinct"
+  | "sum"
+  | "avg"
+  | "min"
+  | "max";
+
+export interface GroupByAggSpec {
+  func: GroupByAggFunc;
+  colId?: string | null;
+  outputName?: string | null;
+}
+
+export interface GroupByRequest {
+  operationId?: string | null;
+  sheetId: string;
+  useActiveView: boolean;
+  groupByColIds: string[];
+  aggregations: GroupByAggSpec[];
+  sortMode: "group_asc" | "first_agg_desc";
+  outputSheetName?: string | null;
+}
+
+export interface GroupByResult {
+  sheet: SheetMeta;
+  sourceRows: number;
+  outputRows: number;
+  precisionFallbackCols: string[];
+  elapsedMs: number;
+}
+
 export interface ExportFieldConfig {
   colId: string;
   outputName: string;

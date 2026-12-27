@@ -205,6 +205,7 @@ pub fn run() {
             commands::split_column,
             commands::concat_columns,
             commands::cancel_operation,
+            commands::run_group_by,
             commands::run_export,
             commands::execute_sql_query,
             commands::cancel_sql_query,

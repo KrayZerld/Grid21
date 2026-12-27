@@ -1,3 +1,4 @@
+pub mod aggregate;
 pub mod autofill;
 pub mod formula;
 pub mod io_export;

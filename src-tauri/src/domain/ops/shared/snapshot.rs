@@ -17,6 +17,22 @@ impl Snapshot {
         ids: &[&str],
         block_view_for: Option<&str>,
     ) -> GridResult<Self> {
+        Self::capture_checked(ws, ids, |sheets| {
+            if let Some(op) = block_view_for {
+                for meta in sheets {
+                    WorkspaceManager::ensure_no_active_view(meta, op)?;
+                }
+            }
+            Ok(())
+        })
+        .map(|(snapshot, ())| snapshot)
+    }
+
+    pub fn capture_checked<T>(
+        ws: &WorkspaceManager,
+        ids: &[&str],
+        validate: impl FnOnce(&[SheetMeta]) -> GridResult<T>,
+    ) -> GridResult<(Self, T)> {
         let mut inner = ws
             .inner
             .lock()
@@ -29,20 +45,21 @@ impl Snapshot {
                 .iter()
                 .find(|s| s.sheet_id == id)
                 .ok_or_else(|| GridError::SheetNotFound(id.into()))?;
-            if let Some(op) = block_view_for {
-                WorkspaceManager::ensure_no_active_view(meta, op)?;
-            }
             sheets.push(meta.clone());
         }
+        let plan = validate(&sheets)?;
         for &id in ids {
             WorkspaceManager::flush_sheet_inner(&mut inner, id)?;
             revisions.push((id.to_owned(), inner.sheet_revision(id)));
         }
-        Ok(Self {
-            conn: inner.conn.try_clone()?,
-            sheets,
-            revisions,
-        })
+        Ok((
+            Self {
+                conn: inner.conn.try_clone()?,
+                sheets,
+                revisions,
+            },
+            plan,
+        ))
     }
 
     /// Keep the workspace locked from verification through publication.

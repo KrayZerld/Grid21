@@ -2549,3 +2549,356 @@ mod transforms {
         ));
     }
 }
+
+mod group_by {
+    use super::*;
+    use grid21_lib::domain::{
+        core::{error::GridResult, operation::OperationRegistry},
+        ops::aggregate::*,
+    };
+
+    fn setup(values: &str) -> (tempfile::TempDir, WorkspaceManager, String) {
+        let (dir, ws) = make_test_ws();
+        let id = ws
+            .create_blank_sheet(Some("data"), Some(1), Some(3))
+            .unwrap()
+            .sheet_id;
+        let phys = WorkspaceManager::phys_table_name(&id);
+        {
+            let mut inner = ws.inner.lock().unwrap();
+            inner.conn.execute_batch(&format!("CREATE OR REPLACE TABLE {phys} AS
+                SELECT (row_number() OVER ()-1)::BIGINT AS __rid, k::VARCHAR c0, n::BIGINT c1, x::DOUBLE c2
+                FROM (VALUES {values}) t(k,n,x)")).unwrap();
+            let rows = inner
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {phys}"), [], |r| r.get(0))
+                .unwrap();
+            let sheet = &mut inner.sheets[0];
+            sheet.total_rows = rows;
+            sheet.visible_rows = rows;
+            sheet.columns[0].name = "Key".into();
+            sheet.columns[1].data_type = ColumnType::BigInt;
+            sheet.columns[2].data_type = ColumnType::Double;
+            WorkspaceManager::sync_sheet_view(&inner.conn, &inner.sheets[0]).unwrap();
+        }
+        (dir, ws, id)
+    }
+    fn request(id: &str, specs: &[(&str, &str)]) -> GroupByRequest {
+        GroupByRequest {
+            operation_id: None,
+            sheet_id: id.into(),
+            use_active_view: false,
+            group_by_col_ids: vec!["c0".into()],
+            aggregations: specs
+                .iter()
+                .map(|(func, col)| GroupByAggSpec {
+                    func: func.to_string(),
+                    col_id: (!col.is_empty()).then(|| col.to_string()),
+                    output_name: None,
+                })
+                .collect(),
+            sort_mode: "group_asc".into(),
+            output_sheet_name: Some("data".into()),
+        }
+    }
+    fn run(ws: &WorkspaceManager, q: GroupByRequest) -> GridResult<GroupByResult> {
+        let guard = OperationRegistry::default().register(None)?;
+        run_group_by(ws, &guard, q, &|_, _, _| {})
+    }
+    fn cells(ws: &WorkspaceManager, r: &GroupByResult) -> Vec<Vec<Option<String>>> {
+        let view =
+            view::get_viewport(ws, &r.sheet.sheet_id, 0, 50, 0, r.sheet.columns.len()).unwrap();
+        assert_eq!(view.row_ids, (0..r.output_rows).collect::<Vec<_>>());
+        view.cells
+    }
+    fn clean(ws: &WorkspaceManager) {
+        let inner = ws.inner.lock().unwrap();
+        assert_eq!(inner.sheets.len(), 1);
+        let count: i64 = inner
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM duckdb_tables() WHERE starts_with(table_name,'__g21_')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn hugeint_fallback_preserves_order_names_and_digits() {
+        let (_dir,ws,id)=setup("('lo',-9223372036854775808,1),('lo',-1,1),('hi',9223372036854775807,1),('hi',1,1),('mid',99,1),('safe',9007199254740993,1),('nil',NULL,1)");
+        let mut q = request(&id, &[("sum", "c1"), ("sum", "c1")]);
+        q.sort_mode = "first_agg_desc".into();
+        q.aggregations[0].output_name = Some("key".into());
+        q.aggregations[1].output_name = Some("KEY".into());
+        let r = run(&ws, q).unwrap();
+        assert_eq!(r.precision_fallback_cols, ["key_2", "KEY_3"]);
+        assert_eq!(r.sheet.columns[1].data_type, ColumnType::Varchar);
+        assert_eq!(r.sheet.alias, "data_2");
+        let rows = cells(&ws, &r);
+        assert_eq!(
+            rows.iter().map(|v| v[1].as_deref()).collect::<Vec<_>>(),
+            [
+                Some("9223372036854775808"),
+                Some("9007199254740993"),
+                Some("99"),
+                Some("-9223372036854775809"),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn safe_sum_counts_min_max_avg_and_tie_breaks() {
+        let (_dir, ws, id) = setup(
+            "('b',9007199254740993,1.5),('a',2,2),('a',2,4),('a',NULL,3),(NULL,3,3),('c',1,1)",
+        );
+        let mut q = request(
+            &id,
+            &[
+                ("count_all", "ignored"),
+                ("count_non_null", "c1"),
+                ("count_distinct", "c1"),
+                ("sum", "c1"),
+                ("avg", "c2"),
+                ("min", "c0"),
+                ("max", "c1"),
+                ("sum", "c2"),
+            ],
+        );
+        let r = run(&ws, q.clone()).unwrap();
+        assert!(r.precision_fallback_cols.is_empty());
+        assert_eq!(r.sheet.columns[1].name, "行数");
+        assert_eq!(r.sheet.columns[4].data_type, ColumnType::BigInt);
+        assert_eq!(r.sheet.columns[5].data_type, ColumnType::Double);
+        assert_eq!(r.sheet.columns[6].data_type, ColumnType::Varchar);
+        let rows = cells(&ws, &r);
+        assert_eq!(rows[1][4].as_deref(), Some("9007199254740993"));
+        assert_eq!(
+            rows[0][..5],
+            ["a", "3", "2", "1", "4"].map(|s| Some(s.into()))
+        );
+        assert_eq!(rows[0][5].as_ref().unwrap().parse::<f64>().unwrap(), 3.0);
+        assert_eq!(rows[0][6..8], [Some("a".into()), Some("2".into())]);
+        assert_eq!(rows[0][8].as_ref().unwrap().parse::<f64>().unwrap(), 9.0);
+        assert_eq!(rows[3][0], None);
+        q.sort_mode = "first_agg_desc".into();
+        q.aggregations.swap(0, 3);
+        let r = run(&ws, q).unwrap();
+        assert_eq!(
+            cells(&ws, &r)
+                .iter()
+                .map(|v| v[0].as_deref())
+                .collect::<Vec<_>>(),
+            [Some("b"), Some("a"), None, Some("c")]
+        );
+    }
+
+    #[test]
+    fn nonfinite_fails_with_metric_name() {
+        for values in [
+            "('a',1,1e308),('a',1,1e308)",
+            "('a',1,'NaN')",
+            "('a',1,'-Infinity')",
+        ] {
+            let (_dir, ws, id) = setup(values);
+            for func in ["sum", "avg"] {
+                let mut q = request(&id, &[(func, "c2")]);
+                q.aggregations[0].output_name = Some("异常值".into());
+                assert!(
+                    matches!(run(&ws,q),Err(GridError::TypeValidation(s)) if s.contains("异常值"))
+                );
+                clean(&ws);
+            }
+        }
+    }
+
+    #[test]
+    fn empty_and_active_view_membership() {
+        let (_dir, ws, id) = setup("('a',1,1),('b',3,2),('a',4,1)");
+        let mut q = request(
+            &id,
+            &[
+                ("count_all", ""),
+                ("sum", "c1"),
+                ("avg", "c1"),
+                ("min", "c0"),
+            ],
+        );
+        q.use_active_view = true;
+        assert!(
+            matches!(run(&ws,q.clone()),Err(GridError::InvalidArgument(s)) if s=="当前表未处于筛选/排序视图，无法按视图汇总")
+        );
+        let filter = |s: &str| {
+            view::apply_sort_filter(
+                &ws,
+                &id,
+                vec![],
+                vec![FilterSpec {
+                    col_id: "c0".into(),
+                    kind: FilterKind::Equals,
+                    values: vec![],
+                    include_null: false,
+                    value: Some(s.into()),
+                    value2: None,
+                }],
+            )
+            .unwrap()
+        };
+        filter("a");
+        let r = run(&ws, q.clone()).unwrap();
+        assert_eq!((r.source_rows, r.output_rows), (2, 1));
+        assert_eq!(cells(&ws, &r)[0][2].as_deref(), Some("5"));
+        q.use_active_view = false;
+        assert_eq!(run(&ws, q.clone()).unwrap().source_rows, 3);
+        filter("missing");
+        q.use_active_view = true;
+        let r = run(&ws, q.clone()).unwrap();
+        assert_eq!((r.source_rows, r.output_rows), (0, 0));
+        q.group_by_col_ids.clear();
+        let r = run(&ws, q).unwrap();
+        assert_eq!(r.output_rows, 1);
+        assert_eq!(
+            cells(&ws, &r),
+            vec![vec![Some("0".into()), None, None, None]]
+        );
+    }
+
+    #[test]
+    fn physical_empty_and_materialization_limit() {
+        let (_dir, ws, id) = setup("('a',1,1)");
+        let phys = WorkspaceManager::phys_table_name(&id);
+        let resize = |rows: u64| {
+            let mut inner = ws.inner.lock().unwrap();
+            inner.conn.execute_batch(&format!("CREATE OR REPLACE TABLE {phys} AS SELECT i __rid, NULL::VARCHAR c0, i c1, NULL::DOUBLE c2 FROM range({rows}) t(i)")).unwrap();
+            inner.sheets[0].total_rows = rows;
+            inner.sheets[0].visible_rows = rows;
+            inner.bump_revision(&id);
+        };
+        resize(5_000_001);
+        let mut q = request(&id, &[("count_all", "")]);
+        q.group_by_col_ids = vec!["c1".into()];
+        assert!(
+            matches!(run(&ws,q.clone()),Err(GridError::InvalidArgument(s)) if s.contains("5000000"))
+        );
+        clean(&ws);
+        resize(0);
+        q.aggregations = request(
+            &id,
+            &[
+                ("count_all", ""),
+                ("count_non_null", "c1"),
+                ("count_distinct", "c1"),
+                ("sum", "c1"),
+                ("avg", "c2"),
+                ("min", "c0"),
+                ("max", "c1"),
+            ],
+        )
+        .aggregations;
+        assert_eq!(run(&ws, q.clone()).unwrap().output_rows, 0);
+        q.group_by_col_ids.clear();
+        let r = run(&ws, q).unwrap();
+        assert_eq!((r.source_rows, r.output_rows), (0, 1));
+        assert_eq!(
+            cells(&ws, &r),
+            vec![vec![
+                Some("0".into()),
+                Some("0".into()),
+                Some("0".into()),
+                None,
+                None,
+                None,
+                None
+            ]]
+        );
+    }
+
+    #[test]
+    fn multi_key_order_and_negative_overflow_only() {
+        let (_dir, ws, id) = setup(
+            "('z',-9223372036854775808,1),('z',-1,1),('z',8,2),('a',8,2),(NULL,8,2),('a',8,1)",
+        );
+        let mut q = request(&id, &[("sum", "c1")]);
+        q.group_by_col_ids = vec!["c2".into(), "c0".into()];
+        q.sort_mode = "first_agg_desc".into();
+        let r = run(&ws, q).unwrap();
+        assert_eq!(r.precision_fallback_cols, ["2_SUM"]);
+        let rows = cells(&ws, &r);
+        assert_eq!(
+            rows.iter().map(|v| v[1].as_deref()).collect::<Vec<_>>(),
+            [Some("a"), Some("a"), Some("z"), None, Some("z")]
+        );
+        assert_eq!(rows[4][2].as_deref(), Some("-9223372036854775809"));
+    }
+
+    #[test]
+    fn source_history_and_revision_survive_flush() {
+        let (_dir, ws, id) = setup("('a',1,1)");
+        for s in ["b", "c"] {
+            structure::paste_tsv(&ws, &id, revision(&ws, &id), 0, 0, s, false).unwrap();
+        }
+        structure::undo(&ws, &id).unwrap();
+        let rev = revision(&ws, &id);
+        let r = run(&ws, request(&id, &[("count_all", "")])).unwrap();
+        assert_eq!(cells(&ws, &r)[0][0].as_deref(), Some("b"));
+        assert_eq!(revision(&ws, &id), rev);
+        let source = ws.inner.lock().unwrap().sheets[0].clone();
+        assert!(source.can_undo && source.can_redo);
+        structure::redo(&ws, &id).unwrap();
+        assert_eq!(
+            view::get_viewport(&ws, &id, 0, 1, 0, 1).unwrap().cells[0][0].as_deref(),
+            Some("c")
+        );
+        structure::undo(&ws, &id).unwrap();
+    }
+
+    #[test]
+    fn validation_gate_cancel_and_conflict() {
+        let (_dir, ws, id) = setup("('a',1,1)");
+        for specs in [
+            vec![],
+            vec![("sum", "c0")],
+            vec![("avg", "c0")],
+            vec![("min", "")],
+            vec![("max", "missing")],
+            vec![("sum", "c1"); 21],
+            vec![("SUM", "c1")],
+        ] {
+            assert!(run(&ws, request(&id, &specs)).is_err());
+        }
+        let q = request(&id, &[("sum", "c1")]);
+        for groups in [vec!["c1", "c1"], vec!["missing"], vec!["c0"; 11]] {
+            let mut bad = q.clone();
+            bad.group_by_col_ids = groups.into_iter().map(String::from).collect();
+            assert!(run(&ws, bad).is_err());
+        }
+        let mut bad = q.clone();
+        bad.sort_mode = "desc".into();
+        assert!(run(&ws, bad).is_err());
+        let registry = OperationRegistry::default();
+        for phase in ["validate", "materialize", "verify"] {
+            let guard = registry.register(Some("group".into())).unwrap();
+            let result = run_group_by(&ws, &guard, q.clone(), &|stage, _, _| {
+                if stage == phase {
+                    assert!(matches!(
+                        registry.register(None),
+                        Err(GridError::Conflict(_))
+                    ));
+                    assert!(registry.cancel("group"));
+                }
+            });
+            assert!(matches!(result, Err(GridError::QueryInterrupted)));
+            clean(&ws);
+        }
+        let guard = registry.register(None).unwrap();
+        let result = run_group_by(&ws, &guard, q, &|stage, _, _| {
+            if stage == "verify" {
+                ws.rename_sheet(&id, "renamed").unwrap();
+            }
+        });
+        assert!(matches!(result, Err(GridError::Conflict(_))));
+        clean(&ws);
+    }
+}

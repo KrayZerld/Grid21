@@ -1,7 +1,7 @@
 use crate::domain::core::{
     error::{GridError, GridResult},
     operation::OperationGuard,
-    types::{quote_ident, SheetMeta},
+    types::{quote_ident, ColumnMeta, SheetMeta},
     workspace::{TempTableGuard, WorkspaceInner, WorkspaceManager},
 };
 
@@ -19,6 +19,45 @@ pub fn check_row_limit(rows: u64) -> GridResult<()> {
         )));
     }
     Ok(())
+}
+
+/// Call under the same lock as Snapshot::verify. Source deltas remain untouched.
+pub fn publish_new(
+    inner: &mut WorkspaceInner,
+    desired: &str,
+    columns: Vec<ColumnMeta>,
+    rows: u64,
+    stage: &mut TempTableGuard<'_>,
+    guard: &OperationGuard,
+) -> GridResult<SheetMeta> {
+    let sheet = SheetMeta {
+        sheet_id: WorkspaceManager::next_sheet_id(),
+        alias: WorkspaceManager::ensure_unique_alias(&inner.sheets, desired),
+        columns,
+        total_rows: rows,
+        visible_rows: rows,
+        is_dirty: true,
+        has_active_view: false,
+        sort_specs: vec![],
+        filter_specs: vec![],
+        import_spec: None,
+        can_undo: false,
+        can_redo: false,
+        import_warnings: vec![],
+    };
+    let tx = inner.conn.transaction()?;
+    tx.execute_batch(&format!(
+        "ALTER TABLE {} RENAME TO {}",
+        quote_ident(stage.name()),
+        quote_ident(&WorkspaceManager::phys_table_name(&sheet.sheet_id))
+    ))?;
+    WorkspaceManager::sync_sheet_view(&tx, &sheet)?;
+    guard.seal_for_commit()?;
+    tx.commit()?;
+    stage.disarm();
+    inner.deltas.entry(sheet.sheet_id.clone()).or_default();
+    inner.sheets.push(sheet.clone());
+    Ok(sheet)
 }
 
 /// Caller has verified every source under this same workspace lock.

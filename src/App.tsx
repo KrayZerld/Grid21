@@ -29,6 +29,7 @@ import { DedupModal } from "./features/modals/DedupModal";
 import { ExportModal } from "./features/modals/ExportModal";
 import { FindReplaceModal } from "./features/modals/FindReplaceModal";
 import { GotoCoordModal } from "./features/modals/GotoCoordModal";
+import { GroupByModal } from "./features/modals/GroupByModal";
 import { MergeSheetsModal } from "./features/modals/MergeSheetsModal";
 import { ReloadImportModal } from "./features/modals/ReloadImportModal";
 import { SplitColumnModal } from "./features/modals/SplitColumnModal";
@@ -475,6 +476,7 @@ export const App: React.FC = () => {
       {activeModal === "gotoCoord" && <GotoCoordModal key={modalInstance} />}
       {activeModal === "splitColumn" && <SplitColumnModal key={modalInstance} />}
       {activeModal === "concatColumns" && <ConcatColumnsModal key={modalInstance} />}
+      {activeModal === "groupBy" && <GroupByModal key={modalInstance} />}
       <ModalShell
         open={activeModal === "closeConfirm"}
         onClose={() => setActiveModal(null)}

@@ -19,6 +19,8 @@ import type {
   ExportResult,
   FilterSpec,
   FindMatch,
+  GroupByRequest,
+  GroupByResult,
   ImportSpec,
   JoinRequest,
   JoinResult,
@@ -254,6 +256,8 @@ export const api = {
     invoke<ColumnTransformResult>("split_column", { request }),
   concatColumns: (request: ConcatColumnsRequest) =>
     invoke<ColumnTransformResult>("concat_columns", { request }),
+  runGroupBy: (request: GroupByRequest) =>
+    invoke<GroupByResult>("run_group_by", { request }),
   cancelOperation: (operationId: string) =>
     invoke<boolean>("cancel_operation", { operationId }),
   runExport: (config: ExportConfig) => invoke<ExportResult>("run_export", { config }),

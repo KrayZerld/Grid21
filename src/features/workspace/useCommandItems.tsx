@@ -17,6 +17,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Sigma,
   SlidersHorizontal,
   Sun,
   Table2,
@@ -122,6 +123,14 @@ export function useCommandItems(): CommandPaletteItem[] {
           shortcut: "Ctrl+G",
           icon: <Crosshair className="w-3.5 h-3.5" />,
           run: () => setActiveModal("gotoCoord"),
+        },
+        {
+          id: "group-by",
+          group: "操作",
+          label: `分组汇总 · 「${activeSheet.alias}」`,
+          sublabel: "无代码 GROUP BY 聚合统计",
+          icon: <Sigma className="w-3.5 h-3.5" />,
+          run: () => setActiveModal("groupBy", activeSheet.sheetId),
         },
         ...(activeSheet.columns.length >= 2
           ? [

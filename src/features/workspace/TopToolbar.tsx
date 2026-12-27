@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Sigma,
   Terminal,
   Trash2,
   Undo2,
@@ -197,6 +198,18 @@ export const TopToolbar: React.FC = () => {
                   >
                     <CopyMinus className="w-3.5 h-3.5 stroke-[1.75]" />
                     <span>去重</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => setActiveModal("groupBy", activeSheet.sheetId)}
+                    data-tooltip="无代码分组汇总 (GROUP BY)"
+                    data-tooltip-side="bottom"
+                    className={actionCellBtn}
+                  >
+                    <Sigma className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <span>汇总</span>
                   </button>
 
                   <button

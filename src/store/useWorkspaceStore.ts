@@ -27,6 +27,7 @@ export type ModalKind =
   | "gotoCoord"
   | "splitColumn"
   | "concatColumns"
+  | "groupBy"
   | "closeConfirm";
 
 export interface HeavyOpPrompt {
@@ -122,6 +123,7 @@ interface WorkspaceStore {
   setSqlDrawerHeight: (h: number) => void;
   requestSqlInsert: (text: string) => void;
   setActiveModal: (modal: ModalKind, sheetId?: string, colId?: string) => void;
+  setModalSheetId: (sheetId: string | null) => void;
   setHeavyOpPrompt: (prompt: HeavyOpPrompt | null) => void;
   setProgress: (progress: ProgressPayload | null) => void;
   handleProgressEvent: (payload: ProgressPayload) => void;
@@ -645,7 +647,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         activeModal === "vlookup" ||
         activeModal === "findReplace" ||
         activeModal === "splitColumn" ||
-        activeModal === "concatColumns"
+        activeModal === "concatColumns" ||
+        activeModal === "groupBy"
           ? sheetId ?? state.activeSheetId
           : null,
       modalColId:
@@ -653,6 +656,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           ? colId ?? null
           : null,
     })),
+  setModalSheetId: (modalSheetId) => set({ modalSheetId }),
   closeModalIfCurrent: (instance) =>
     set((state) => state.modalInstance === instance
       ? { activeModal: null, modalSheetId: null, modalColId: null, modalInstance: instance + 1 }
