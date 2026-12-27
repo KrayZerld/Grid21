@@ -24,8 +24,8 @@
 ### 3. 百万行级数据清洗与只读 SQL 工作台
 
 * **严格显式列类型转换、多列排序状态条与列数据剖析**：右键列头支持主/次多列排序、Top 值勾选筛选（纯只读增量合并，绝不静默刷盘）、条件筛选、列数据剖析（非空率、空值/空串计数、估算唯一值、数值 Min/Max/Avg/P50、文本长度与 Top-10 频次一键筛选）与列类型转换（`VARCHAR` / `BIGINT` / `DOUBLE` / `DATE` / `TIMESTAMP` / `BOOLEAN`，兼容 Excel 1900 日期序列号）；存在排序或筛选时网格顶部自动展示活动视图状态条，支持单项切换/移除与编辑后重新应用。
-* **多表关联（VLOOKUP / SQL JOIN）与纵向合并**：默认 `VLOOKUP` 严格去重防膨胀模式，同时支持 `LEFT` / `INNER` / `RIGHT` / `FULL OUTER JOIN`、复合多键与跨类型文本兼容比较；支持多表按公共列名交集 `UNION ALL` 纵向合并（同名列类型冲突自动统一为 `VARCHAR`）。
-* **百万行批量去重、智能填充与快捷列公式**：支持多列去重、保留首行/末行、生成新表或事务原子覆盖原表，并可选导出被剔除重复行；智能填充识别等差整数/小数（含科学计数法高精度）、带前导零前缀编码、按天/按月日期序列与完整周期循环复制；内置白名单递归下降 AST 列级公式引擎，顶部公式栏提供列名与 38+ 函数智能补全、`fx` 常用公式模板菜单，支持输入 `=...` 回车一步向量化铺满整列（失焦自动防误触）。
+* **多表关联（VLOOKUP / SQL JOIN）、纵向合并、无代码分组汇总与双表主键对账**：默认 `VLOOKUP` 严格去重防膨胀模式，同时支持 `LEFT` / `INNER` / `RIGHT` / `FULL OUTER JOIN`、复合多键与跨类型文本兼容比较；支持多表按公共列名交集 `UNION ALL` 纵向合并；内置无代码 **Group By 分组汇总**（7 种聚合、`SUM(BIGINT)` `HUGEINT` 溢出自动转文本精度保护、支持当前筛选视图）；内置**双表主键对账（Sheet Diff）**（同快照严格校验主键唯一性与非空、支持前导零保留与可配浮点容差、输出原生类型并排双列差异表与增删改统计摘要）。
+* **列级一键清洗变换与百万行批量去重/智能填充/列公式**：列头菜单内置「清洗」标签，支持文本去首尾空白（含全角空格/NBSP）、规范空白与控制符、大小写转换、向下填充（Forward Fill 保留头部空串）、空值批量填默认值、按字面分隔符拆分列（2~20 列）与多列拼接（2~20 列），零变化自动跳过保护撤销历史；支持多列去重、智能填充与 38+ 函数列级 AST 向量化公式引擎。
 * **Monaco 只读 SQL 工作台**：内置懒加载 Monaco Editor，提供 DuckDB 关键字/函数/表名/列名智能补全、悬停表结构提示、错误行波浪线定位与本地 SQL 收藏片段；后端词法级只读校验拦截写操作、多语句、外部文件表函数、表函数子查询隐式扫表、无参 `SHOW;` 及内部系统表访问；在独立克隆连接上运行，支持多查询中断与 **5,000,000 行** 物化防写爆上限。
 * **多格式流式导出**支持 CSV / TSV、Excel `.xlsx` 自动分片、Parquet。可搜索并勾选要导出的字段。Parquet 遇到仅 ASCII 大小写不同的同名列时，会自动追加不冲突的数字后缀。多文件分片会生成 `_part1`、`_part2` 等后缀，遇到同名分片会停止导出并保留已有文件。若发布中途失败，已发布的分片会保留，应用会提示数量并清理未发布的临时文件。单文件仍写入保存对话框中选定的路径。
 * **跨表查找**可选择单表或所有表，合计最多显示 200 条匹配。选择「所有表」时禁用「全部替换」。
@@ -47,7 +47,7 @@
 
 | 层级 | 组件 / 工具 | 核心用途 |
 | :--- | :--- | :--- |
-| **桌面框架** | **Tauri V2** | 基于系统原生 WebView2 的轻量级桌面框架，负责 48 个 Tauri IPC 命令（耗时操作异步执行）、自定义协议、窗口几何记忆、窗口控制与最小权限隔离。 |
+| **桌面框架** | **Tauri V2** | 基于系统原生 WebView2 的轻量级桌面框架，负责 54 个 Tauri IPC 命令（耗时操作异步执行）、自定义协议、窗口几何记忆、窗口控制与最小权限隔离。 |
 | **后端核心** | **Rust** | 高性能、内存安全的系统级后端，承担并发调度、事务状态机与原生文件 I/O。 |
 | | **`duckdb` (`bundled`, `parquet`)** | 内嵌列式分析引擎，支撑百万行排序、筛选、JOIN、去重、只读 SQL 执行与磁盘溢写（Spill）。 |
 | | **`calamine` / `rust_xlsxwriter`** | Excel `.xls/.xlsx` 读取与 `constant_memory` 恒定内存流式分片写出。 |
@@ -78,7 +78,7 @@ Grid21/
 │   ├── App.tsx                           # 主框架、主题同步、欢迎页、拖放导入与全局快捷键
 │   ├── index.css                         # 导入 shell/styles/tokens.css + Grid21 Canvas 报表色板与 Monaco 浮层
 │   ├── main.tsx                          # 离线 Inter / JetBrains Mono 字体与入口挂载
-│   ├── api/tauri.ts                      # 48 个强类型 Tauri IPC 通信封装（含 config.json 配置同步、更新检测与列剖析）
+│   ├── api/tauri.ts                      # 54 个强类型 Tauri IPC 通信封装（含 config.json 配置同步、更新检测、列剖析、列清洗、分组汇总与双表对账）
 │   ├── shell/                            # 标准桌面壳层（BrandLockup、ThemeToggleButton、WindowControls、ModalShell、PageHeader、ColophonPage、SwissSelect、SwissSwitch、SwissRadioGroup、ReleaseUpdateRow、CommandPalette、ToastViewport、TooltipLayer、overlayStack、tokens.css）
 │   ├── store/
 │   │   ├── useWorkspaceStore.ts          # Zustand 全局状态管理（含列宽保持、多表置顶与配置同步）
@@ -97,26 +97,26 @@ Grid21/
     ├── icons/                            # GRID / 21 瑞士编号 PNG / 多尺寸 ICO / 64x64 RGBA 窗口图标
     ├── src/
     │   ├── main.rs / lib.rs              # Tauri 应用入口、tracing 日志、启动兜底、窗口几何恢复与退出会话清理
-    │   ├── commands.rs                   # 48 个 Tauri IPC 命令（耗时操作异步执行）与进度事件分发
+    │   ├── commands.rs                   # 54 个 Tauri IPC 命令（耗时操作异步执行）与进度事件分发
     │   ├── shell/                        # error、config（原子 JSON 配置）、window_geometry（多屏 DPI 安全窗口几何）、update_check、open_files（单实例文件接力队列）
     │   └── domain/
-    │       ├── core/                     # error（脱敏）、types、session、delta、workspace 核心引擎
-    │       └── ops/                      # io_import、io_export、view、profile、structure、join_dedup、formula、autofill、sql_console
+    │       ├── core/                     # error（脱敏）、types、session、delta、operation（任务取消/并发门控）、workspace 核心引擎
+    │       └── ops/                      # shared（多源快照/物化/表达式/Schema）、io_import、io_export、view、profile、transform、aggregate、sheet_diff、structure、join_dedup、formula、autofill、sql_console
     └── tests/
-        ├── integration_tests.rs          # 端到端集成与 SQL/并发安全回归测试（25 项用例）
+        ├── integration_tests.rs          # 端到端集成与 SQL/并发安全回归测试（53 项用例）
         └── perf_benchmark.rs             # 500 万行视口、填充与去重性能基准测试
 ```
 
 ## 快速使用（Windows 绿色便携版）
 
-1. 前往 [Releases](https://github.com/KrayZerld/Grid21/releases) 页面下载 `Grid21-v0.4.0-windows-x64-portable.zip`；
+1. 前往 [Releases](https://github.com/KrayZerld/Grid21/releases) 页面下载 `Grid21-v0.5.0-windows-x64-portable.zip`；
 2. 解压至任意目录，双击运行 `Grid21.exe` 即可使用（无需安装，卸载直接删除目录即可）；
 3. **系统要求**：Windows 10 / 11 (x64)，需具备系统自带的 Microsoft Edge WebView2 Runtime。
 
 > 可通过同批次发布的 `SHA256SUMS.txt` 校验压缩包完整性：
 >
 > ```powershell
-> Get-FileHash .\Grid21-v0.4.0-windows-x64-portable.zip -Algorithm SHA256
+> Get-FileHash .\Grid21-v0.5.0-windows-x64-portable.zip -Algorithm SHA256
 > ```
 
 ## 快捷键一览
@@ -198,6 +198,11 @@ pnpm tauri:build
 
 ## 版本演进
 
+* **v0.5.0**
+  * **列级一键清洗变换工具箱**：新增公共任务取消与并发门控框架（`OperationRegistry`）及多源共享执行底座；列头菜单新增「清洗」标签页，支持文本去首尾空白（含全角空格/NBSP）、规范空白与控制符、大小写转换、向下填充（Forward Fill 保留头部空串）、空值批量填充、按字面分隔符拆分列（`SplitColumnModal`）与多列拼接（`ConcatColumnsModal`），零变化自动跳过不清空撤销历史。
+  * **无代码分组汇总（Group By）**：顶栏与命令面板新增 `GroupByModal`，支持 0~10 分组列、1~20 动态聚合指标（`COUNT(*)` / `COUNT` / `COUNT DISTINCT` / `SUM` / `AVG` / `MIN` / `MAX`）、仅统计当前筛选视图、500 万行物化保护与 `SUM(BIGINT)` `HUGEINT` 溢出自动转文本精度保护。
+  * **双表主键对账 / 差异对比（Sheet Diff）**：顶栏与命令面板新增 `SheetDiffModal`，同快照严格预检主键唯一性与非空，支持跨类型文本兼容（保留前导零）、独立空白/空串/浮点容差比对、64 位掩码窄表预计算与原生类型并排双列输出，完整返回新增/删除/变更/一致统计摘要。
+  * **活动视图、列数据剖析与开源协议升级**：整合活动视图状态条与多列排序、纯只读列数据剖析浮层、精确自适应列宽与 Windows 单实例命令行/「打开方式」文件接力；开源协议正式更新为 **GPL-3.0**。
 * **v0.4.0**
   * **活动视图状态条与多列排序增强**：新增 `ActiveViewBar`（命中行数、多列排序序号与方向切换/删除 Chip、筛选摘要 Chip、编辑后「重新应用」提示与一键清空）；列头菜单支持主排序与 `Shift`/快捷按钮追加次排序；引入 `viewActions.ts` 串行队列、版本冲突 `CONFLICT` 统一错误码与 `sheetEpochs` 重同步防竞态。
   * **列数据剖析与纯只读统计路径**：右键列头新增瑞士印刷风列数据剖析浮层（总行数、非空率、空值/空串计数、估算唯一值、数值 Min/Max/Avg/P50、时间范围、文本长度与 Top-10 频次点击筛选），采用独立连接 + 私有临时表增量合并与独立取消通道；同步修复 `get_column_top_values` 打开菜单静默刷盘副作用，并使列头候选值排除本列自身筛选条件。
