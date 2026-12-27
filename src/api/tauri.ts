@@ -9,7 +9,10 @@ import type {
   CellEditResult,
   ClearRangeResult,
   ColumnProfileResponse,
+  ColumnTransformRequest,
+  ColumnTransformResult,
   ColumnType,
+  ConcatColumnsRequest,
   DedupRequest,
   DedupResult,
   ExportConfig,
@@ -26,6 +29,7 @@ import type {
   SelectionStats,
   SheetMeta,
   SortSpec,
+  SplitColumnRequest,
   SqlQueryResult,
   SqlSnippet,
   TopValueItem,
@@ -244,6 +248,14 @@ export const api = {
     invoke<AutofillResult>("run_autofill", { request }),
   applyColumnFormula: (request: ApplyColumnFormulaRequest) =>
     invoke<AutofillResult>("apply_column_formula", { request }),
+  applyColumnTransform: (request: ColumnTransformRequest) =>
+    invoke<ColumnTransformResult>("apply_column_transform", { request }),
+  splitColumn: (request: SplitColumnRequest) =>
+    invoke<ColumnTransformResult>("split_column", { request }),
+  concatColumns: (request: ConcatColumnsRequest) =>
+    invoke<ColumnTransformResult>("concat_columns", { request }),
+  cancelOperation: (operationId: string) =>
+    invoke<boolean>("cancel_operation", { operationId }),
   runExport: (config: ExportConfig) => invoke<ExportResult>("run_export", { config }),
 
   executeSqlQuery: (sql: string, resultName?: string) =>

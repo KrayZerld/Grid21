@@ -115,6 +115,7 @@ pub fn run() {
                 pending.enqueue(std::env::args_os(), &cwd);
             }
             app.manage(pending);
+            app.manage(domain::core::operation::OperationRegistry::default());
             app.manage(domain::ops::profile::ProfileSlot::default());
             let workspace =
                 Arc::new(WorkspaceManager::new_default().unwrap_or_else(|err| startup_failed(err)));
@@ -200,6 +201,10 @@ pub fn run() {
             commands::run_dedup,
             commands::run_autofill,
             commands::apply_column_formula,
+            commands::apply_column_transform,
+            commands::split_column,
+            commands::concat_columns,
+            commands::cancel_operation,
             commands::run_export,
             commands::execute_sql_query,
             commands::cancel_sql_query,

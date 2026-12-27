@@ -2192,3 +2192,360 @@ fn profile_numeric_nulls_precision_and_cancellation() {
     );
     assert_eq!(ws.inner.lock().unwrap().deltas[&id].pending_cell_count(), 3);
 }
+
+mod transforms {
+    use super::*;
+    use grid21_lib::domain::{
+        core::operation::{OperationGuard, OperationRegistry},
+        ops::{shared::snapshot::Snapshot, transform::*},
+    };
+
+    fn guard() -> OperationGuard {
+        OperationRegistry::default().register(None).unwrap()
+    }
+    fn quiet(_: &str, _: f64, _: &str) {}
+    fn setup(values: &[Option<&str>]) -> (tempfile::TempDir, WorkspaceManager, String) {
+        let (dir, ws) = make_test_ws();
+        let id = ws
+            .create_blank_sheet(None, Some(values.len() as u64), Some(2))
+            .unwrap()
+            .sheet_id;
+        for (i, v) in values.iter().enumerate() {
+            ws.inner
+                .lock()
+                .unwrap()
+                .conn
+                .execute(
+                    &format!(
+                        "UPDATE {} SET c0=? WHERE __rid={i}",
+                        WorkspaceManager::phys_table_name(&id)
+                    ),
+                    [v],
+                )
+                .unwrap();
+        }
+        (dir, ws, id)
+    }
+    fn cells(ws: &WorkspaceManager, id: &str, index: usize) -> Vec<Option<String>> {
+        view::get_viewport(ws, id, 0, 20, index, 1)
+            .unwrap()
+            .cells
+            .into_iter()
+            .map(|mut r| r.remove(0))
+            .collect()
+    }
+    fn values<const N: usize>(a: [Option<&str>; N]) -> Vec<Option<String>> {
+        a.map(|s| s.map(str::to_owned)).to_vec()
+    }
+    fn req(id: &str, kind: &str) -> ColumnTransformRequest {
+        ColumnTransformRequest {
+            operation_id: None,
+            sheet_id: id.into(),
+            col_id: "c0".into(),
+            kind: kind.into(),
+            fill_value: None,
+            include_empty_strings: None,
+        }
+    }
+    fn split(id: &str, mode: &str) -> SplitColumnRequest {
+        SplitColumnRequest {
+            operation_id: None,
+            sheet_id: id.into(),
+            col_id: "c0".into(),
+            delimiter: "::".into(),
+            max_parts: 3,
+            overflow_mode: mode.into(),
+        }
+    }
+    fn concat(id: &str, skip_empty: bool) -> ConcatColumnsRequest {
+        ConcatColumnsRequest {
+            operation_id: None,
+            sheet_id: id.into(),
+            col_ids: vec!["c1".into(), "c0".into()],
+            delimiter: "'|".into(),
+            skip_empty,
+            output_name: "Name".into(),
+            insert_at: Some(1),
+        }
+    }
+
+    #[test]
+    fn unicode_trim_and_controls() {
+        let (_dir, ws, id) = setup(&[
+            Some("\t \r\n\u{3000}aB\u{a0} "),
+            Some("👩‍💻\u{200c}\u{200b}\u{feff}\x00\x08\x0b\x0c\x1f\x7f\t \r\n\u{a0}\u{3000}中"),
+            None,
+        ]);
+        apply_column_transform(&ws, &guard(), req(&id, "trim"), &quiet).unwrap();
+        assert_eq!(cells(&ws, &id, 0)[0].as_deref(), Some("aB"));
+        let result =
+            apply_column_transform(&ws, &guard(), req(&id, "strip_controls"), &quiet).unwrap();
+        assert_eq!(result.affected_rows, 1);
+        assert_eq!(
+            cells(&ws, &id, 0),
+            values([Some("aB"), Some("👩‍💻\u{200c} 中"), None])
+        );
+        for (kind, want) in [("upper", "AB"), ("lower", "ab")] {
+            apply_column_transform(&ws, &guard(), req(&id, kind), &quiet).unwrap();
+            assert_eq!(cells(&ws, &id, 0)[0].as_deref(), Some(want));
+        }
+    }
+
+    #[test]
+    fn forward_fill_preserves_leading_gaps() {
+        let (_dir, ws, id) = setup(&[
+            None,
+            Some(""),
+            None,
+            Some("a"),
+            Some(""),
+            None,
+            Some("b"),
+            None,
+        ]);
+        let r = apply_column_transform(&ws, &guard(), req(&id, "forward_fill"), &quiet).unwrap();
+        assert_eq!(r.affected_rows, 3);
+        assert_eq!(
+            cells(&ws, &id, 0),
+            values([
+                None,
+                Some(""),
+                None,
+                Some("a"),
+                Some("a"),
+                Some("a"),
+                Some("b"),
+                Some("b")
+            ])
+        );
+    }
+
+    #[test]
+    fn unchanged_preserves_history_and_revision() {
+        let (_dir, ws, id) = setup(&[None]);
+        let rev = revision(&ws, &id);
+        let r = apply_column_transform(&ws, &guard(), req(&id, "trim"), &quiet).unwrap();
+        assert!(r.skipped_no_change && !r.sheet.is_dirty);
+        assert_eq!(revision(&ws, &id), rev);
+        structure::paste_tsv(&ws, &id, rev, 0, 0, "abc", false).unwrap();
+        let rev = revision(&ws, &id);
+        let r = apply_column_transform(&ws, &guard(), req(&id, "trim"), &quiet).unwrap();
+        assert!(r.sheet.can_undo && r.skipped_no_change);
+        assert_eq!(r.affected_rows, 0);
+        assert_eq!(revision(&ws, &id), rev);
+        structure::undo(&ws, &id).unwrap();
+        assert_eq!(cells(&ws, &id, 0), vec![None]);
+        structure::redo(&ws, &id).unwrap();
+        let rev = revision(&ws, &id);
+        let r = apply_column_transform(&ws, &guard(), req(&id, "upper"), &quiet).unwrap();
+        assert!(!r.sheet.can_undo && !r.sheet.can_redo && r.sheet.is_dirty);
+        assert_eq!(revision(&ws, &id), rev + 1);
+        assert_eq!(cells(&ws, &id, 0), values([Some("ABC")]));
+    }
+
+    #[test]
+    fn fill_null_validates_and_preserves_text() {
+        let (_dir, ws, id) = setup(&[None, Some(""), Some("A")]);
+        let mut q = req(&id, "fill_null");
+        for raw in ["", "  ", "'"] {
+            q.fill_value = Some(raw.into());
+            apply_column_transform(&ws, &guard(), q.clone(), &quiet).unwrap();
+            let expected = if raw == "'" { "  " } else { raw };
+            assert_eq!(
+                cells(&ws, &id, 0),
+                values([Some(expected), Some(expected), Some("A")])
+            );
+        }
+        structure::cast_column_apply(&ws, &id, "c1", ColumnType::BigInt, false).unwrap();
+        q.col_id = "c1".into();
+        for raw in ["", " ", "bad", "1.2"] {
+            q.fill_value = Some(raw.into());
+            assert!(matches!(
+                apply_column_transform(&ws, &guard(), q.clone(), &quiet),
+                Err(GridError::TypeValidation(_))
+            ));
+        }
+        q.fill_value = Some(" 42 ".into());
+        apply_column_transform(&ws, &guard(), q, &quiet).unwrap();
+        assert_eq!(cells(&ws, &id, 1), vec![Some("42".to_string()); 3]);
+    }
+
+    #[test]
+    fn split_literal_and_merge() {
+        for (mode, last) in [("merge_last", "c::d::"), ("drop", "c")] {
+            let (_dir, ws, id) = setup(&[
+                None,
+                Some("a::::c::d::"),
+                Some("b::"),
+                Some("a::b::"),
+                Some(""),
+            ]);
+            let r = split_column(&ws, &guard(), split(&id, mode), &quiet).unwrap();
+            assert_eq!(r.new_col_ids, ["c2", "c3", "c4"]);
+            assert_eq!(r.sheet.columns[3].name, "1_3");
+            assert_eq!(
+                cells(&ws, &id, 1),
+                values([None, Some("a"), Some("b"), Some("a"), Some("")])
+            );
+            assert_eq!(
+                cells(&ws, &id, 2),
+                values([None, Some(""), Some(""), Some("b"), None])
+            );
+            assert_eq!(
+                cells(&ws, &id, 3),
+                values([None, Some(last), None, Some(""), None])
+            );
+        }
+    }
+    #[test]
+    fn concatenate_order_types_and_gaps() {
+        for skip in [true, false] {
+            let (_dir, ws, id) = setup(&[None, Some(""), Some("x"), Some("z")]);
+            structure::rename_column(&ws, &id, "c0", "nAME").unwrap();
+            ws.inner
+                .lock()
+                .unwrap()
+                .conn
+                .execute_batch(&format!(
+                    "UPDATE {} SET c1='12' WHERE __rid IN (1,2)",
+                    WorkspaceManager::phys_table_name(&id)
+                ))
+                .unwrap();
+            structure::cast_column_apply(&ws, &id, "c1", ColumnType::BigInt, false).unwrap();
+            let r = concat_columns(&ws, &guard(), concat(&id, skip), &quiet).unwrap();
+            assert_eq!(r.sheet.columns[1].name, "Name_2");
+            let want = if skip {
+                ["", "12", "12'|x", "z"]
+            } else {
+                ["'|", "12'|", "12'|x", "'|z"]
+            };
+            assert_eq!(cells(&ws, &id, 1), values(want.map(Some)));
+        }
+    }
+
+    #[test]
+    fn cancelled_swap_rolls_back_table_and_view() {
+        use grid21_lib::domain::{
+            core::workspace::TempTableGuard, ops::shared::materialize::publish_in_place,
+        };
+        let (_dir, ws, id) = setup(&[Some("original")]);
+        let snapshot = Snapshot::capture(&ws, &[&id], Some("test")).unwrap();
+        let sheet = snapshot.sheets[0].clone();
+        let registry = OperationRegistry::default();
+        let op = registry.register(None).unwrap();
+        let mut stage = TempTableGuard::new(&snapshot.conn, "__g21_rollback_test".into());
+        snapshot
+            .conn
+            .execute_batch(
+                "CREATE TABLE __g21_rollback_test AS SELECT 0 AS __rid,'changed' AS c0, '' AS c1",
+            )
+            .unwrap();
+        assert!(registry.cancel(op.id()));
+        let mut inner = ws.inner.lock().unwrap();
+        let rev = inner.sheet_revision(&id);
+        assert!(matches!(
+            publish_in_place(&mut inner, sheet.clone(), &mut stage, &op),
+            Err(GridError::QueryInterrupted)
+        ));
+        assert_eq!(inner.sheet_revision(&id), rev);
+        let value: String = inner
+            .conn
+            .query_row(&format!("SELECT * FROM {}", sheet.alias), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(value, "original");
+        drop(inner);
+        assert_eq!(cells(&ws, &id, 0), values([Some("original")]));
+    }
+
+    #[test]
+    fn validate_limits_and_literal_space() {
+        let (_dir, ws, id) = setup(&[Some("a  b")]);
+        for n in [1, 21] {
+            let mut s = split(&id, "drop");
+            s.max_parts = n;
+            assert!(matches!(
+                split_column(&ws, &guard(), s, &quiet),
+                Err(GridError::InvalidArgument(_))
+            ));
+            let mut c = concat(&id, false);
+            c.col_ids = vec!["c0".into(); n];
+            assert!(matches!(
+                concat_columns(&ws, &guard(), c, &quiet),
+                Err(GridError::InvalidArgument(_))
+            ));
+        }
+        let mut s = split(&id, "drop");
+        s.delimiter.clear();
+        assert!(split_column(&ws, &guard(), s.clone(), &quiet).is_err());
+        s.delimiter = " ".into();
+        split_column(&ws, &guard(), s, &quiet).unwrap();
+        assert_eq!(cells(&ws, &id, 2), values([Some("")]));
+        assert_eq!(cells(&ws, &id, 3), values([Some("b")]));
+    }
+
+    #[test]
+    fn empty_strings_can_be_values() {
+        let (_dir, ws, id) = setup(&[Some("x"), Some(""), None]);
+        let mut q = req(&id, "forward_fill");
+        q.include_empty_strings = Some(false);
+        apply_column_transform(&ws, &guard(), q.clone(), &quiet).unwrap();
+        assert_eq!(cells(&ws, &id, 0), values([Some("x"), Some(""), Some("")]));
+        q.kind = "fill_null".into();
+        q.fill_value = Some("other".into());
+        assert!(
+            apply_column_transform(&ws, &guard(), q, &quiet)
+                .unwrap()
+                .skipped_no_change
+        );
+    }
+
+    #[test]
+    fn active_view_blocks_all() {
+        let (_dir, ws, id) = setup(&[Some("x")]);
+        view::apply_sort_filter(
+            &ws,
+            &id,
+            vec![SortSpec {
+                col_id: "c0".into(),
+                direction: "ASC".into(),
+            }],
+            vec![],
+        )
+        .unwrap();
+        for r in [
+            apply_column_transform(&ws, &guard(), req(&id, "trim"), &quiet),
+            split_column(&ws, &guard(), split(&id, "drop"), &quiet),
+            concat_columns(&ws, &guard(), concat(&id, true), &quiet),
+        ] {
+            assert!(matches!(r, Err(GridError::ActiveViewBlocked(_))));
+        }
+    }
+
+    #[test]
+    fn cancel_before_publish_and_verify_all_sources() {
+        let (_dir, ws, id) = setup(&[Some(" x ")]);
+        let registry = OperationRegistry::default();
+        let op = registry.register(None).unwrap();
+        let rev = revision(&ws, &id);
+        let result = apply_column_transform(&ws, &op, req(&id, "trim"), &|stage, _, _| {
+            if stage == "verify" {
+                assert!(registry.cancel(op.id()));
+            }
+        });
+        assert!(matches!(result, Err(GridError::QueryInterrupted)));
+        assert_eq!(revision(&ws, &id), rev);
+        assert_eq!(cells(&ws, &id, 0), values([Some(" x ")]));
+        let other = ws
+            .create_blank_sheet(None, Some(1), Some(1))
+            .unwrap()
+            .sheet_id;
+        let snapshot = Snapshot::capture(&ws, &[&id, &other], None).unwrap();
+        ws.rename_sheet(&other, "changed").unwrap();
+        assert!(matches!(
+            snapshot.verify(&ws.inner.lock().unwrap()),
+            Err(GridError::Conflict(_))
+        ));
+    }
+}

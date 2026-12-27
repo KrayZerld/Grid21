@@ -285,6 +285,50 @@ pub fn quote_ident(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnTransformRequest {
+    pub operation_id: Option<String>,
+    pub sheet_id: String,
+    pub col_id: String,
+    pub kind: String,
+    pub fill_value: Option<String>,
+    pub include_empty_strings: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitColumnRequest {
+    pub operation_id: Option<String>,
+    pub sheet_id: String,
+    pub col_id: String,
+    pub delimiter: String,
+    pub max_parts: usize,
+    pub overflow_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConcatColumnsRequest {
+    pub operation_id: Option<String>,
+    pub sheet_id: String,
+    pub col_ids: Vec<String>,
+    pub delimiter: String,
+    pub skip_empty: bool,
+    pub output_name: String,
+    pub insert_at: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnTransformResult {
+    pub sheet: SheetMeta,
+    pub affected_rows: u64,
+    pub skipped_no_change: bool,
+    pub new_col_ids: Vec<String>,
+    pub elapsed_ms: f64,
+}
+
 /// 安全转义 SQL 字符串字面量（单引号包裹，内部单引号加倍）
 pub fn quote_str(val: &str) -> String {
     format!("'{}'", val.replace('\'', "''"))

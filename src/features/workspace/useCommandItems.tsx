@@ -123,6 +123,18 @@ export function useCommandItems(): CommandPaletteItem[] {
           icon: <Crosshair className="w-3.5 h-3.5" />,
           run: () => setActiveModal("gotoCoord"),
         },
+        ...(activeSheet.columns.length >= 2
+          ? [
+              {
+                id: "concat-columns",
+                group: "清洗",
+                label: `拼接多列 · 「${activeSheet.alias}」`,
+                sublabel: "合并 2~20 列为新文本列",
+                icon: <Layers className="w-3.5 h-3.5" />,
+                run: () => guardHeavyModalAction(activeSheet, "concatColumns"),
+              },
+            ]
+          : []),
         {
           id: "export",
           group: "操作",

@@ -4,9 +4,12 @@ import {
   ArrowUpAZ,
   BarChart3,
   Check,
+  Columns2,
   Filter,
   Plus,
   RefreshCw,
+  Sparkles,
+  Split,
   Trash2,
   Type,
   X,
@@ -17,6 +20,7 @@ import {
   formatError,
   type CastPreviewResponse,
   type ColumnMeta,
+  type ColumnTransformKind,
   type ColumnType,
   type FilterKind,
   type FilterSpec,
@@ -24,7 +28,8 @@ import {
   type TopValueItem,
 } from "../../types/grid";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
-import { applyColumnSort, replaceColumnFilter } from "../workspace/viewActions";
+import { applyColumnSort, clearSheetView, replaceColumnFilter } from "../workspace/viewActions";
+import { extractActiveViewAction } from "../workspace/workspaceActions";
 
 interface ColumnHeaderMenuProps {
   sheet: SheetMeta;
@@ -57,8 +62,11 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
   const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
   const pushToast = useWorkspaceStore((s) => s.pushToast);
   const setHeavyOpPrompt = useWorkspaceStore((s) => s.setHeavyOpPrompt);
+  const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
   const viewBusy = useWorkspaceStore((s) => Boolean(s.viewBusySheetIds[sheet.sheetId]));
-  const [tab, setTab] = useState<"filter" | "type" | "manage">("filter");
+  const [tab, setTab] = useState<"filter" | "type" | "clean" | "manage">("filter");
+  const [fillVal, setFillVal] = useState("");
+  const [fillIncludeEmpty, setFillIncludeEmpty] = useState(true);
   const castSeqRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -229,6 +237,79 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
     }
   };
 
+  const isVarchar = column.dataType === "VARCHAR";
+
+  const guardActiveViewForClean = (actionTitle: string, proceed: () => void) => {
+    if (!sheet.hasActiveView) {
+      proceed();
+      return;
+    }
+    onClose();
+    setHeavyOpPrompt({
+      title: `当前处于筛选或排序视图`,
+      description: `「${actionTitle}」将作用于完整物理表，请先清除筛选/排序视图，或将当前视图提取为新表后再执行。`,
+      confirmLabel: "清除视图",
+      isActiveViewBlock: true,
+      onConfirm: async () => {
+        const ok = await clearSheetView(sheet.sheetId);
+        if (ok) pushToast("info", "已清除视图，请重新执行清洗操作");
+      },
+      onExtractNewSheet: () => extractActiveViewAction(sheet.sheetId),
+    });
+  };
+
+  const requestQuickTransform = (
+    kind: ColumnTransformKind,
+    title: string,
+    options?: { fillValue?: string; includeEmptyStrings?: boolean }
+  ) => {
+    guardActiveViewForClean(title, () => {
+      onClose();
+      setHeavyOpPrompt({
+        title: `${title} · 「${column.name}」`,
+        description: "向量化清洗将直接改写物理表整列，执行后不可撤销并清空当前表撤销记录。",
+        confirmLabel: "确认执行",
+        onConfirm: async () => {
+          try {
+            const res = await api.applyColumnTransform({
+              operationId: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+              sheetId: sheet.sheetId,
+              colId: column.colId,
+              kind,
+              fillValue: options?.fillValue ?? null,
+              includeEmptyStrings: options?.includeEmptyStrings ?? true,
+            });
+            if (res.skippedNoChange) {
+              pushToast("info", `「${column.name}」无需要修改的单元格，已保持原状`);
+              return;
+            }
+            upsertSheet(res.sheet);
+            pushToast(
+              "success",
+              `${title}完成：更新 ${res.affectedRows.toLocaleString()} 行（${res.elapsedMs.toFixed(0)} ms）`
+            );
+          } catch (e) {
+            pushToast("error", formatError(e).message);
+          }
+        },
+      });
+    });
+  };
+
+  const handleOpenSplitModal = () => {
+    guardActiveViewForClean("拆分列", () => {
+      onClose();
+      setActiveModal("splitColumn", sheet.sheetId, column.colId);
+    });
+  };
+
+  const handleOpenConcatModal = () => {
+    guardActiveViewForClean("拼接多列", () => {
+      onClose();
+      setActiveModal("concatColumns", sheet.sheetId, column.colId);
+    });
+  };
+
   const handleDropCol = () => {
     onClose();
     setHeavyOpPrompt({
@@ -365,13 +446,14 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
 
         {/* Sub-tabs */}
         <div
-          className="grid grid-cols-3 text-[13px] border-b"
+          className="grid grid-cols-4 text-[12.5px] border-b"
           style={{ borderColor: "var(--swiss-rule)" }}
         >
           {[
             { id: "filter", label: "筛选", icon: Filter },
-            { id: "type", label: "列类型", icon: Type },
-            { id: "manage", label: "列管理", icon: Plus },
+            { id: "type", label: "类型", icon: Type },
+            { id: "clean", label: "清洗", icon: Sparkles },
+            { id: "manage", label: "管理", icon: Plus },
           ].map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
@@ -607,6 +689,130 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
               >
                 执行列类型转换
               </button>
+            </div>
+          )}
+
+          {tab === "clean" && (
+            <div className="space-y-3 text-[12px]">
+              {/* 文本处理 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-[var(--swiss-ink-muted)]">
+                  <span>文本处理</span>
+                  {!isVarchar && <span className="font-mono text-[10px]">仅 VARCHAR</span>}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!isVarchar}
+                    onClick={() => requestQuickTransform("trim", "去首尾空白")}
+                    className="swiss-btn-secondary py-1.5 px-2 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    去首尾空白
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isVarchar}
+                    onClick={() => requestQuickTransform("strip_controls", "规范空白与控制符")}
+                    data-tooltip="去除换行/Tab/不可见控制符，压缩连续空白并去首尾空格"
+                    className="swiss-btn-secondary py-1.5 px-2 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    规范空白与控制符
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isVarchar}
+                    onClick={() => requestQuickTransform("upper", "统一大写")}
+                    className="swiss-btn-secondary py-1.5 px-2 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    统一大写
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isVarchar}
+                    onClick={() => requestQuickTransform("lower", "统一小写")}
+                    className="swiss-btn-secondary py-1.5 px-2 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    统一小写
+                  </button>
+                </div>
+              </div>
+
+              {/* 空值处理 */}
+              <div
+                className="space-y-1.5 pt-2 border-t"
+                style={{ borderColor: "var(--swiss-rule)" }}
+              >
+                <div className="text-[11px] text-[var(--swiss-ink-muted)]">空值处理</div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    requestQuickTransform("forward_fill", "向下填充", {
+                      includeEmptyStrings: fillIncludeEmpty,
+                    })
+                  }
+                  data-tooltip="用上方最近的非空值向下补齐空行（适合合并单元格导出表）"
+                  className="swiss-btn-secondary w-full py-1.5 px-2 rounded-[4px] text-xs font-medium cursor-pointer"
+                >
+                  向下填充（Forward Fill）
+                </button>
+                <div className="flex gap-1.5">
+                  <input
+                    value={fillVal}
+                    onChange={(e) => setFillVal(e.target.value)}
+                    placeholder={`填充默认值 (${column.dataType})`}
+                    className="swiss-field flex-1 rounded-[4px] px-2 py-1 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      requestQuickTransform("fill_null", "空值填充固定值", {
+                        fillValue: fillVal,
+                        includeEmptyStrings: fillIncludeEmpty,
+                      })
+                    }
+                    className="swiss-btn-primary px-2.5 py-1 rounded-[4px] text-xs font-medium cursor-pointer"
+                  >
+                    填充
+                  </button>
+                </div>
+                {isVarchar && (
+                  <label className="flex items-center gap-1.5 text-[11px] text-[var(--swiss-ink-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={fillIncludeEmpty}
+                      onChange={(e) => setFillIncludeEmpty(e.target.checked)}
+                      className="rounded cursor-pointer"
+                    />
+                    <span>同时将空字符串 (&quot;&quot;) 视为空位</span>
+                  </label>
+                )}
+              </div>
+
+              {/* 结构变换 */}
+              <div
+                className="space-y-1.5 pt-2 border-t"
+                style={{ borderColor: "var(--swiss-rule)" }}
+              >
+                <div className="text-[11px] text-[var(--swiss-ink-muted)]">结构变换</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!isVarchar}
+                    onClick={handleOpenSplitModal}
+                    className="swiss-btn-secondary flex items-center justify-center gap-1 py-1.5 px-2 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Split className="w-3.5 h-3.5" /> 拆分此列…
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sheet.columns.length < 2}
+                    onClick={handleOpenConcatModal}
+                    className="swiss-btn-secondary flex items-center justify-center gap-1 py-1.5 px-2 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Columns2 className="w-3.5 h-3.5" /> 拼接多列…
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 

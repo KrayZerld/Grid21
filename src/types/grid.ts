@@ -248,6 +248,50 @@ export interface AutofillResult {
   elapsedMs: number;
 }
 
+export type ColumnTransformKind =
+  | "trim"
+  | "upper"
+  | "lower"
+  | "strip_controls"
+  | "fill_null"
+  | "forward_fill";
+
+export interface ColumnTransformRequest {
+  operationId?: string | null;
+  sheetId: string;
+  colId: string;
+  kind: ColumnTransformKind;
+  fillValue?: string | null;
+  includeEmptyStrings?: boolean | null;
+}
+
+export interface SplitColumnRequest {
+  operationId?: string | null;
+  sheetId: string;
+  colId: string;
+  delimiter: string;
+  maxParts: number;
+  overflowMode: "merge_last" | "drop";
+}
+
+export interface ConcatColumnsRequest {
+  operationId?: string | null;
+  sheetId: string;
+  colIds: string[];
+  delimiter: string;
+  skipEmpty: boolean;
+  outputName: string;
+  insertAt?: number | null;
+}
+
+export interface ColumnTransformResult {
+  sheet: SheetMeta;
+  affectedRows: number;
+  skippedNoChange: boolean;
+  newColIds: string[];
+  elapsedMs: number;
+}
+
 export interface ExportFieldConfig {
   colId: string;
   outputName: string;

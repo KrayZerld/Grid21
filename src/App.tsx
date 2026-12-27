@@ -23,6 +23,7 @@ import { SettingsPage } from "./features/workspace/SettingsPage";
 import { TopToolbar } from "./features/workspace/TopToolbar";
 import { useCommandItems } from "./features/workspace/useCommandItems";
 import { WorkspaceSidebar } from "./features/workspace/WorkspaceSidebar";
+import { ConcatColumnsModal } from "./features/modals/ConcatColumnsModal";
 import { ConfirmHeavyOpModal } from "./features/modals/ConfirmHeavyOpModal";
 import { DedupModal } from "./features/modals/DedupModal";
 import { ExportModal } from "./features/modals/ExportModal";
@@ -30,6 +31,7 @@ import { FindReplaceModal } from "./features/modals/FindReplaceModal";
 import { GotoCoordModal } from "./features/modals/GotoCoordModal";
 import { MergeSheetsModal } from "./features/modals/MergeSheetsModal";
 import { ReloadImportModal } from "./features/modals/ReloadImportModal";
+import { SplitColumnModal } from "./features/modals/SplitColumnModal";
 import { VlookupModal } from "./features/modals/VlookupModal";
 import { SqlConsoleDrawer } from "./features/sql/SqlConsoleDrawer";
 import { dirtySheetsForExport, openFirstDirtyExport, useWorkspaceStore } from "./store/useWorkspaceStore";
@@ -471,6 +473,8 @@ export const App: React.FC = () => {
       {activeModal === "reload" && <ReloadImportModal key={modalInstance} />}
       {activeModal === "findReplace" && <FindReplaceModal key={modalInstance} />}
       {activeModal === "gotoCoord" && <GotoCoordModal key={modalInstance} />}
+      {activeModal === "splitColumn" && <SplitColumnModal key={modalInstance} />}
+      {activeModal === "concatColumns" && <ConcatColumnsModal key={modalInstance} />}
       <ModalShell
         open={activeModal === "closeConfirm"}
         onClose={() => setActiveModal(null)}

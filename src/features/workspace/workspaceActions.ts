@@ -143,16 +143,20 @@ export async function extractActiveViewAction(sheetId: string): Promise<void> {
 
 export function guardHeavyModalAction(
   activeSheet: SheetMeta | null,
-  modal: "vlookup" | "dedup"
+  modal: "vlookup" | "dedup" | "concatColumns"
 ): void {
   if (!activeSheet) return;
   const { setActiveModal, setHeavyOpPrompt, upsertSheet } = useWorkspaceStore.getState();
+  const label =
+    modal === "vlookup"
+      ? "多表关联 (VLOOKUP/JOIN)"
+      : modal === "dedup"
+        ? "批量去重"
+        : "多列拼接";
   if (activeSheet.hasActiveView) {
     setHeavyOpPrompt({
       title: "当前处于筛选/排序视图",
-      description: `${
-        modal === "vlookup" ? "多表关联 (VLOOKUP/JOIN)" : "批量去重"
-      } 面向完整物理表。您可以先清除当前筛选/排序，或一键提取当前筛选结果到新表再操作。`,
+      description: `${label} 面向完整物理表。您可以先清除当前筛选/排序，或一键提取当前筛选结果到新表再操作。`,
       isActiveViewBlock: true,
       onConfirm: async () => {
         upsertSheet(await api.clearView(activeSheet.sheetId));

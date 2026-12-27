@@ -25,6 +25,8 @@ export type ModalKind =
   | "reload"
   | "findReplace"
   | "gotoCoord"
+  | "splitColumn"
+  | "concatColumns"
   | "closeConfirm";
 
 export interface HeavyOpPrompt {
@@ -80,6 +82,7 @@ interface WorkspaceStore {
   modalInstance: number;
   closeModalIfCurrent: (instance: number) => void;
   modalSheetId: string | null;
+  modalColId: string | null;
   heavyOpPrompt: HeavyOpPrompt | null;
   progress: ProgressPayload | null;
   progressTasks: Record<string, ProgressPayload>;
@@ -118,7 +121,7 @@ interface WorkspaceStore {
   setSqlDrawerOpen: (open: boolean) => void;
   setSqlDrawerHeight: (h: number) => void;
   requestSqlInsert: (text: string) => void;
-  setActiveModal: (modal: ModalKind, sheetId?: string) => void;
+  setActiveModal: (modal: ModalKind, sheetId?: string, colId?: string) => void;
   setHeavyOpPrompt: (prompt: HeavyOpPrompt | null) => void;
   setProgress: (progress: ProgressPayload | null) => void;
   handleProgressEvent: (payload: ProgressPayload) => void;
@@ -304,6 +307,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   activeModal: null,
   modalInstance: 0,
   modalSheetId: null,
+  modalColId: null,
   heavyOpPrompt: null,
   progress: null,
   progressTasks: {},
@@ -630,20 +634,28 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set((state) => ({
       sqlInsertRequest: { text, seq: (state.sqlInsertRequest?.seq ?? 0) + 1 },
     })),
-  setActiveModal: (activeModal, sheetId) =>
+  setActiveModal: (activeModal, sheetId, colId) =>
     set((state) => ({
       activeModal,
       modalInstance: state.modalInstance + 1,
       modalSheetId:
-        activeModal === "reload" || activeModal === "export" ||
-        activeModal === "dedup" || activeModal === "vlookup" ||
-        activeModal === "findReplace"
+        activeModal === "reload" ||
+        activeModal === "export" ||
+        activeModal === "dedup" ||
+        activeModal === "vlookup" ||
+        activeModal === "findReplace" ||
+        activeModal === "splitColumn" ||
+        activeModal === "concatColumns"
           ? sheetId ?? state.activeSheetId
+          : null,
+      modalColId:
+        activeModal === "splitColumn" || activeModal === "concatColumns"
+          ? colId ?? null
           : null,
     })),
   closeModalIfCurrent: (instance) =>
     set((state) => state.modalInstance === instance
-      ? { activeModal: null, modalSheetId: null, modalInstance: instance + 1 }
+      ? { activeModal: null, modalSheetId: null, modalColId: null, modalInstance: instance + 1 }
       : state),
   setHeavyOpPrompt: (heavyOpPrompt) => set({ heavyOpPrompt }),
   setProgress: (progress) =>

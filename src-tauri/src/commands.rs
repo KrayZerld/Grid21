@@ -1,3 +1,5 @@
+use crate::domain::core::operation::{OperationGuard, OperationRegistry};
+use crate::domain::ops::transform;
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
@@ -76,6 +78,92 @@ pub fn open_release_url(url: String) -> AppResult<()> {
 }
 
 pub type SharedWorkspace = Arc<WorkspaceManager>;
+
+#[tauri::command]
+pub fn cancel_operation(registry: State<'_, OperationRegistry>, operation_id: String) -> bool {
+    registry.cancel(&operation_id)
+}
+
+async fn run_transform<R: Send + 'static>(
+    app: AppHandle,
+    ws: SharedWorkspace,
+    guard: OperationGuard,
+    request: R,
+    transform: fn(
+        &WorkspaceManager,
+        &OperationGuard,
+        R,
+        transform::Progress<'_>,
+    ) -> GridResult<transform::ColumnTransformResult>,
+) -> GridResult<transform::ColumnTransformResult> {
+    let task_id = guard.id().to_owned();
+    let worker = app.clone();
+    let result = run_blocking(move || {
+        transform(&ws, &guard, request, &|stage, pct, detail| {
+            emit_progress(&worker, guard.id(), stage, Some(pct), detail, false)
+        })
+    })
+    .await;
+    match &result {
+        Ok(_) => emit_progress(&app, &task_id, "done", Some(100.0), "列变换完成", true),
+        Err(_) => emit_progress(&app, &task_id, "error", None, "列变换未完成", true),
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn apply_column_transform(
+    app: AppHandle,
+    ws: State<'_, SharedWorkspace>,
+    registry: State<'_, OperationRegistry>,
+    request: transform::ColumnTransformRequest,
+) -> GridResult<transform::ColumnTransformResult> {
+    let guard = registry.register(request.operation_id.clone())?;
+    run_transform(
+        app,
+        Arc::clone(&ws),
+        guard,
+        request,
+        transform::apply_column_transform,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn split_column(
+    app: AppHandle,
+    ws: State<'_, SharedWorkspace>,
+    registry: State<'_, OperationRegistry>,
+    request: transform::SplitColumnRequest,
+) -> GridResult<transform::ColumnTransformResult> {
+    let guard = registry.register(request.operation_id.clone())?;
+    run_transform(
+        app,
+        Arc::clone(&ws),
+        guard,
+        request,
+        transform::split_column,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn concat_columns(
+    app: AppHandle,
+    ws: State<'_, SharedWorkspace>,
+    registry: State<'_, OperationRegistry>,
+    request: transform::ConcatColumnsRequest,
+) -> GridResult<transform::ColumnTransformResult> {
+    let guard = registry.register(request.operation_id.clone())?;
+    run_transform(
+        app,
+        Arc::clone(&ws),
+        guard,
+        request,
+        transform::concat_columns,
+    )
+    .await
+}
 
 async fn run_blocking<T, F>(f: F) -> GridResult<T>
 where
