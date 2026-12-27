@@ -55,6 +55,8 @@ interface WorkspaceStore {
   lastFormulaHint: FormulaHint | null;
   selectionStats: SelectionStats | null;
   gridVersion: number; // 递增以触发 CanvasGrid 清空缓存重绘
+  viewBusySheetIds: Record<string, boolean>;
+  staleViewSheetIds: Record<string, boolean>;
 
   // UI 布局与偏好（由 Rust config.json 统一持久化）
   themeMode: ThemeMode;
@@ -93,6 +95,9 @@ interface WorkspaceStore {
   setLastFormulaHint: (hint: FormulaHint | null) => void;
   setSelectionStats: (stats: SelectionStats | null) => void;
   bumpGridVersion: () => void;
+  setSheetViewBusy: (sheetId: string, busy: boolean) => void;
+  markViewStale: (sheetId: string) => void;
+  clearViewStale: (sheetId: string) => void;
   updateColumnWidthLocal: (sheetId: string, colId: string, width: number) => void;
 
   setThemeMode: (mode: ThemeMode) => void;
@@ -272,6 +277,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   previousSheetId: null,
   ...resetSheetSelection(),
   gridVersion: 0,
+  viewBusySheetIds: {},
+  staleViewSheetIds: {},
 
   themeMode: "system",
   resolvedTheme:
@@ -373,6 +380,15 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         sheetEpochs: Object.fromEntries(mergedSheets.map((s) => [s.sheetId,
           previous.has(s) ? state.sheetEpochs[s.sheetId] : state.gridVersion + 1,
         ])),
+        viewBusySheetIds: Object.fromEntries(
+          Object.entries(state.viewBusySheetIds).filter(([id, busy]) => busy && hasSheet(id))
+        ),
+        staleViewSheetIds: Object.fromEntries(
+          Object.entries(state.staleViewSheetIds).filter(([id, stale]) => {
+            const matched = mergedSheets.find((s) => s.sheetId === id);
+            return Boolean(stale && matched?.hasActiveView);
+          })
+        ),
         ...(selectionInvalid(state, mergedSheets.find((s) => s.sheetId === nextActive)) ? resetSheetSelection() : {}),
         ...(closeModal
           ? { activeModal: null, modalSheetId: null, modalInstance: state.modalInstance + 1 }
@@ -426,6 +442,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
           ? null
           : state.lastFormulaHint,
         sheetEpochs: { ...state.sheetEpochs, [merged.sheetId]: state.gridVersion + 1 },
+        staleViewSheetIds: merged.hasActiveView
+          ? state.staleViewSheetIds
+          : Object.fromEntries(
+              Object.entries(state.staleViewSheetIds).filter(([id]) => id !== merged.sheetId)
+            ),
         ...(selectionInvalid(state, next.find((s) => s.sheetId === nextActive)) ? resetSheetSelection() : {}),
         activeSheetId: nextActive,
         previousSheetId: nextPrevious,
@@ -473,6 +494,32 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setLastFormulaHint: (lastFormulaHint) => set({ lastFormulaHint }),
   setSelectionStats: (selectionStats) => set({ selectionStats }),
   bumpGridVersion: () => set((s) => ({ gridVersion: s.gridVersion + 1 })),
+
+  setSheetViewBusy: (sheetId, busy) =>
+    set((state) => {
+      if (Boolean(state.viewBusySheetIds[sheetId]) === busy) return state;
+      if (!busy) {
+        const next = { ...state.viewBusySheetIds };
+        delete next[sheetId];
+        return { viewBusySheetIds: next };
+      }
+      return { viewBusySheetIds: { ...state.viewBusySheetIds, [sheetId]: true } };
+    }),
+
+  markViewStale: (sheetId) =>
+    set((state) => {
+      const sheet = state.sheets.find((s) => s.sheetId === sheetId);
+      if (!sheet?.hasActiveView || state.staleViewSheetIds[sheetId]) return state;
+      return { staleViewSheetIds: { ...state.staleViewSheetIds, [sheetId]: true } };
+    }),
+
+  clearViewStale: (sheetId) =>
+    set((state) => {
+      if (!state.staleViewSheetIds[sheetId]) return state;
+      const next = { ...state.staleViewSheetIds };
+      delete next[sheetId];
+      return { staleViewSheetIds: next };
+    }),
 
   updateColumnWidthLocal: (sheetId, colId, width) =>
     set((state) => ({

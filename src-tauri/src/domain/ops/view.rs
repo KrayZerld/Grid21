@@ -136,7 +136,7 @@ pub fn get_viewport(
     })
 }
 
-fn build_filter_clause(filter: &FilterSpec, col: &ColumnMeta) -> GridResult<String> {
+pub(super) fn build_filter_clause(filter: &FilterSpec, col: &ColumnMeta) -> GridResult<String> {
     let col_ident = quote_ident(&col.col_id);
     let cast_literal = |raw: &str| -> GridResult<String> {
         let normalized = col.data_type.validate_input(&Some(raw.to_string()))?;
@@ -535,62 +535,7 @@ pub fn get_column_top_values(
     search: Option<&str>,
     limit: usize,
 ) -> GridResult<Vec<TopValueItem>> {
-    // 短锁内 flush、校验列并克隆独立连接，百万行 GROUP BY 绝不阻塞全局主锁
-    let work_conn = {
-        let mut inner = ws
-            .inner
-            .lock()
-            .map_err(|e| GridError::Internal(e.to_string()))?;
-
-        WorkspaceManager::flush_sheet_inner(&mut inner, sheet_id)?;
-
-        let meta = inner
-            .sheets
-            .iter()
-            .find(|s| s.sheet_id == sheet_id)
-            .ok_or_else(|| GridError::SheetNotFound(sheet_id.to_string()))?;
-        let _col = meta
-            .columns
-            .iter()
-            .find(|c| c.col_id == col_id)
-            .ok_or_else(|| GridError::ColumnNotFound(col_id.to_string()))?;
-        inner.conn.try_clone()?
-    };
-
-    let phys = WorkspaceManager::phys_table_name(sheet_id);
-    let col_ident = quote_ident(col_id);
-    let filter_clause = if let Some(q) = search.filter(|s| !s.is_empty()) {
-        format!(
-            "WHERE strpos(lower(coalesce(CAST({} AS VARCHAR), '')), lower({})) > 0",
-            col_ident,
-            quote_str(q)
-        )
-    } else {
-        String::new()
-    };
-
-    let sql = format!(
-        "SELECT CAST({col} AS VARCHAR) AS val, COUNT(*)::UBIGINT AS cnt
-         FROM {phys}
-         {where_clause}
-         GROUP BY 1
-         ORDER BY cnt DESC, val ASC NULLS LAST
-         LIMIT {lim}",
-        col = col_ident,
-        phys = quote_ident(&phys),
-        where_clause = filter_clause,
-        lim = limit.clamp(1, 500)
-    );
-
-    let mut stmt = work_conn.prepare(&sql)?;
-    let mut rows = stmt.query([])?;
-    let mut out = Vec::new();
-    while let Some(r) = rows.next()? {
-        let value: Option<String> = r.get(0)?;
-        let count: u64 = r.get(1)?;
-        out.push(TopValueItem { value, count });
-    }
-    Ok(out)
+    super::profile::column_top_values(ws, sheet_id, col_id, search, limit)
 }
 
 fn load_rids_into_temp_table(conn: &Connection, table_name: &str, rids: &[u64]) -> GridResult<()> {
@@ -1072,7 +1017,7 @@ mod stats_tests {
         structure::paste_tsv(&ws, id, vp.revision, 0, 0, "y", false).unwrap();
         assert!(matches!(
             compute_selection_stats(&ws, snapshot, 0, 99_999),
-            Err(GridError::InvalidArgument(_))
+            Err(GridError::Conflict(_))
         ));
         assert_eq!(
             ws.inner.lock().unwrap().deltas[id].pending_cell_count(),

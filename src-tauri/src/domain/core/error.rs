@@ -30,6 +30,9 @@ pub enum GridError {
     #[error("参数无效: {0}")]
     InvalidArgument(String),
 
+    #[error("数据版本冲突: {0}")]
+    Conflict(String),
+
     #[error("DuckDB 计算引擎错误: {0}")]
     DuckDb(#[from] duckdb::Error),
 
@@ -86,6 +89,7 @@ impl Serialize for GridError {
             GridError::QueryInterrupted => "QUERY_INTERRUPTED",
             GridError::PasteConfirmationRequired(_) => "PASTE_CONFIRMATION_REQUIRED",
             GridError::InvalidArgument(_) => "INVALID_ARGUMENT",
+            GridError::Conflict(_) => "CONFLICT",
             GridError::DuckDb(_) => "DUCKDB_ERROR",
             GridError::Io(_) => "IO_ERROR",
             GridError::Serde(_) => "SERDE_ERROR",

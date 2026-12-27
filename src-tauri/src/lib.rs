@@ -86,9 +86,17 @@ pub fn run() {
     #[cfg(desktop)]
     let on_exit = geometry.clone();
 
+    let pending = Arc::new(shell::open_files::PendingOpenFiles::new(
+        domain::ops::io_import::is_supported_import_extension,
+    ));
+    #[cfg(desktop)]
+    let relay = pending.clone();
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, cwd| {
+        use tauri::Emitter;
+        relay.enqueue(args, std::path::Path::new(&cwd));
+        let _ = app.emit("app:open-files-pending", ());
         let app_for_main = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(window) = app_for_main.get_webview_window("main") {
@@ -102,6 +110,12 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            #[cfg(desktop)]
+            if let Ok(cwd) = std::env::current_dir() {
+                pending.enqueue(std::env::args_os(), &cwd);
+            }
+            app.manage(pending);
+            app.manage(domain::ops::profile::ProfileSlot::default());
             let workspace =
                 Arc::new(WorkspaceManager::new_default().unwrap_or_else(|err| startup_failed(err)));
             let _ = cleanup_for_setup.set(workspace.clone());
@@ -161,6 +175,9 @@ pub fn run() {
             commands::apply_sort_filter,
             commands::clear_view,
             commands::materialize_view,
+            commands::take_pending_open_files,
+            commands::get_column_profile,
+            commands::cancel_column_profile,
             commands::get_column_top_values,
             commands::get_selection_stats,
             commands::copy_selection_tsv,

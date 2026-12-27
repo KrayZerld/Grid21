@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api/tauri";
@@ -10,10 +10,12 @@ import {
   TooltipLayer,
   getOverlayCount,
   isTauriRuntime,
+  subscribeOverlayEmpty,
   useThemeSync,
 } from "./shell";
 import { pasteClipboard } from "./features/grid/cellEditing";
 import { CanvasGrid } from "./features/grid/CanvasGrid";
+import { ActiveViewBar } from "./features/workspace/ActiveViewBar";
 import { BottomBar } from "./features/workspace/BottomBar";
 import { EmptyWorkbenchStage } from "./features/workspace/EmptyWorkbenchStage";
 import { FormulaPreviewBar } from "./features/workspace/FormulaPreviewBar";
@@ -72,6 +74,7 @@ export const App: React.FC = () => {
   );
   const dirtySheets = dirtySheetsForExport(useWorkspaceStore((s) => s.sheets));
   const activeModal = useWorkspaceStore((s) => s.activeModal);
+  const heavyOpPrompt = useWorkspaceStore((s) => s.heavyOpPrompt);
   const modalInstance = useWorkspaceStore((s) => s.modalInstance);
   const settingsOpen = useWorkspaceStore((s) => s.settingsOpen);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
@@ -115,23 +118,112 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("contextmenu", suppressContextMenu, true);
   }, []);
 
-  // 启动拉取工作区 Sheet 列表、监听进度事件、拖放导入与未导出关闭拦截
+  const openFilesQueueRef = useRef<string[]>([]);
+  const drainingOpenFilesRef = useRef(false);
+  const pendingOpenFilesSignalRef = useRef(false);
+  const initialSyncedRef = useRef(false);
+
+  const isImportBlockedByUi = useCallback(() => {
+    const state = useWorkspaceStore.getState();
+    return Boolean(
+      getOverlayCount() > 0 ||
+        state.activeModal ||
+        state.heavyOpPrompt ||
+        state.commandPaletteOpen
+    );
+  }, []);
+
+  const drainPendingOpenFiles = useCallback(async () => {
+    if (!isTauriRuntime() || !initialSyncedRef.current) {
+      return;
+    }
+    if (drainingOpenFilesRef.current) {
+      pendingOpenFilesSignalRef.current = true;
+      return;
+    }
+    if (isImportBlockedByUi()) return;
+
+    drainingOpenFilesRef.current = true;
+    try {
+      while (true) {
+        if (openFilesQueueRef.current.length === 0) {
+          const batch = await api.takePendingOpenFiles().catch(() => [] as string[]);
+          if (batch.length === 0) break;
+          openFilesQueueRef.current.push(...batch);
+        }
+
+        if (isImportBlockedByUi()) {
+          pushToast("info", "有外部文件等待导入，关闭当前弹窗后将自动导入");
+          break;
+        }
+
+        // 逐个文件消费，确保单个损坏文件不会吞掉队列中的后续有效文件
+        const nextPath = openFilesQueueRef.current.shift();
+        if (!nextPath) continue;
+        const state = useWorkspaceStore.getState();
+        if (state.settingsOpen) setSettingsOpen(false);
+        if (state.aboutOpen) setAboutOpen(false);
+        await importFilesWithFeedback([nextPath]);
+      }
+    } finally {
+      drainingOpenFilesRef.current = false;
+      if (pendingOpenFilesSignalRef.current) {
+        pendingOpenFilesSignalRef.current = false;
+        if (!isImportBlockedByUi()) {
+          void drainPendingOpenFiles();
+        }
+      }
+    }
+  }, [isImportBlockedByUi, pushToast, setSettingsOpen, setAboutOpen]);
+
+  // 模态框/命令面板/确认框或非 Store 管理的浮层（如列剖析、SwissSelect）关闭后，自动续跑外部文件队列
+  useEffect(() => {
+    if (!activeModal && !heavyOpPrompt && !commandPaletteOpen) {
+      void drainPendingOpenFiles();
+    }
+  }, [activeModal, heavyOpPrompt, commandPaletteOpen, drainPendingOpenFiles]);
+
+  useEffect(() => {
+    return subscribeOverlayEmpty(() => {
+      void drainPendingOpenFiles();
+    });
+  }, [drainPendingOpenFiles]);
+
+  // 启动拉取工作区 Sheet 列表、监听进度事件、单实例文件接力、拖放导入与未导出关闭拦截
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
 
+    let unlistenProgress: (() => void) | null = null;
+    let unlistenOpenFiles: (() => void) | null = null;
+    let unlistenDrop: (() => void) | null = null;
+    let unlistenClose: (() => void) | null = null;
+
+    listen("app:open-files-pending", () => {
+      if (!disposed) {
+        void drainPendingOpenFiles();
+      }
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenOpenFiles = fn;
+      })
+      .catch(() => {});
+
     api
       .listSheets()
       .then((list) => {
-        if (!disposed) setSheets(list);
+        if (disposed) return;
+        setSheets(list);
+        initialSyncedRef.current = true;
+        void drainPendingOpenFiles();
       })
       .catch((e) => {
-        if (!disposed) pushToast("error", formatError(e).message);
+        if (disposed) return;
+        initialSyncedRef.current = true;
+        pushToast("error", formatError(e).message);
+        void drainPendingOpenFiles();
       });
-
-    let unlistenProgress: (() => void) | null = null;
-    let unlistenDrop: (() => void) | null = null;
-    let unlistenClose: (() => void) | null = null;
 
     listen<ProgressPayload>("grid21://progress", (ev) => {
       if (!disposed) {
@@ -187,10 +279,11 @@ export const App: React.FC = () => {
     return () => {
       disposed = true;
       unlistenProgress?.();
+      unlistenOpenFiles?.();
       unlistenDrop?.();
       unlistenClose?.();
     };
-  }, [setSheets, handleProgressEvent, pushToast, setActiveModal]);
+  }, [setSheets, handleProgressEvent, pushToast, setActiveModal, drainPendingOpenFiles]);
 
   // 全局快捷键：Ctrl+K / Ctrl+B / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y / Ctrl+C / Ctrl+V / Ctrl+F / Ctrl+G
   useEffect(() => {
@@ -246,7 +339,11 @@ export const App: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && keyLower === "z" && !e.shiftKey) {
         e.preventDefault();
         try {
-          upsertSheet(await api.undo(curSheet.sheetId));
+          const updated = await api.undo(curSheet.sheetId);
+          upsertSheet(updated);
+          if (updated.hasActiveView) {
+            useWorkspaceStore.getState().markViewStale(updated.sheetId);
+          }
         } catch (err) {
           pushToast("error", formatError(err).message);
         }
@@ -256,7 +353,11 @@ export const App: React.FC = () => {
       ) {
         e.preventDefault();
         try {
-          upsertSheet(await api.redo(curSheet.sheetId));
+          const updated = await api.redo(curSheet.sheetId);
+          upsertSheet(updated);
+          if (updated.hasActiveView) {
+            useWorkspaceStore.getState().markViewStale(updated.sheetId);
+          }
         } catch (err) {
           pushToast("error", formatError(err).message);
         }
@@ -331,6 +432,7 @@ export const App: React.FC = () => {
       >
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
             <FormulaPreviewBar />
+            <ActiveViewBar />
 
             <main className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
               {activeSheet ? (

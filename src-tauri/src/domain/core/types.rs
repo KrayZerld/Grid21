@@ -309,3 +309,27 @@ pub fn sanitize_alias(raw: &str) -> String {
         trimmed.to_string()
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnProfileResponse {
+    pub sheet_id: String,
+    pub col_id: String,
+    pub col_name: String,
+    pub data_type: ColumnType,
+    pub revision: u64,
+    pub is_active_view: bool,
+    pub total_rows: u64,
+    pub non_empty_count: u64,
+    pub null_count: u64,
+    pub empty_string_count: u64,
+    pub distinct_approx: u64,
+    pub min_value: Option<String>,
+    pub max_value: Option<String>,
+    pub avg_value: Option<f64>,
+    pub p50_approx: Option<f64>,
+    pub min_length: Option<u64>,
+    pub max_length: Option<u64>,
+    pub top_values: Vec<TopValueItem>,
+    pub elapsed_ms: f64,
+}

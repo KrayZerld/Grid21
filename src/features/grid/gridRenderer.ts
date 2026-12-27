@@ -6,10 +6,10 @@ export const ADD_COL_WIDTH = 36;
 export const FILL_HANDLE_SIZE = 6;
 export const CELL_PAD_X = 9;
 
-const FONT_TEXT = '13px "Inter Variable", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif';
-const FONT_NUM = '12.5px "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace';
-const FONT_HEADER = '600 12px "Inter Variable", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif';
-const FONT_BADGE = '500 10px "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace';
+export const FONT_TEXT = '13px "Inter Variable", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif';
+export const FONT_NUM = '12.5px "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace';
+export const FONT_HEADER = '600 12px "Inter Variable", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif';
+export const FONT_BADGE = '500 10px "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace';
 const FONT_ROWNUM = '11px "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace';
 const FONT_NULL = '500 10.5px "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace';
 

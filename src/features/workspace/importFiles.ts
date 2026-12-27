@@ -33,9 +33,11 @@ export async function importFilesWithFeedback(
     }
   } catch (e) {
     pushToast("error", formatError(e).message);
-    api
-      .listSheets()
-      .then((all) => setSheets(all))
-      .catch(() => {});
+    try {
+      const all = await api.listSheets();
+      setSheets(all);
+    } catch {
+      // ignore secondary sync failure
+    }
   }
 }

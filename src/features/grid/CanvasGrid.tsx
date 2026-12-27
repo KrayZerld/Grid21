@@ -6,6 +6,8 @@ import { findColAtX } from "./scrollMath";
 import { requestAutofill } from "./autofill";
 import { beginCellDraft, commitCellDraft, type CellDraft } from "./cellEditing";
 import { ColumnHeaderMenu } from "./ColumnHeaderMenu";
+import { ColumnProfilePopover } from "./ColumnProfilePopover";
+import { createCanvasTextMeasurer, measureAutoFitColumnWidth } from "./columnAutoFit";
 import { FloatingEditor } from "./FloatingEditor";
 import { ADD_COL_WIDTH, HEADER_HEIGHT, renderCanvasGrid } from "./gridRenderer";
 import { useGridViewport } from "./useGridViewport";
@@ -43,7 +45,6 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     scrollLeft,
     scrollLeftRef,
     setScrollLeft,
-    viewport,
     rowHeaderWidth,
     colOffsets,
     totalColsWidth,
@@ -75,6 +76,12 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
   };
 
   const [headerMenu, setHeaderMenu] = useState<{
+    colIndex: number;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const [profileTarget, setProfileTarget] = useState<{
     colIndex: number;
     x: number;
     y: number;
@@ -123,6 +130,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     dragCleanupRef.current?.();
     setEditing(null);
     setHeaderMenu(null);
+    setProfileTarget(null);
     setFillDragTargetRow(null);
     setDraggingColIdx(null);
     setDropColIdx(null);
@@ -467,19 +475,23 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
       const contentX = x - rowHeaderWidth + scrollLeft;
       for (let c = 0; c < sheet.columns.length; c++) {
         if (Math.abs(contentX - colOffsets[c + 1]) <= 6) {
-          let maxChars = sheet.columns[c].name.length + 6;
-          if (viewport && c >= viewport.startCol) {
-            const localCol = c - viewport.startCol;
-            for (const row of viewport.cells) {
-              const len = (row[localCol] ?? "").length;
-              if (len > maxChars) maxChars = len;
+          const column = sheet.columns[c];
+          const sampleValues: (string | null)[] = [];
+          const endRow = Math.min(sheet.visibleRows, topRow + visibleRowCapacity + 2);
+          for (let r = topRow; r < endRow; r++) {
+            const cell = getCellDisplay(r, c);
+            if (cell.loaded) {
+              sampleValues.push(cell.value);
             }
           }
-          updateColumnWidthLocal(
-            sheet.sheetId,
-            sheet.columns[c].colId,
-            Math.min(440, Math.max(92, maxChars * 8 + 30))
-          );
+          const fitted = measureAutoFitColumnWidth({
+            column,
+            hasSort: sheet.sortSpecs.some((s) => s.colId === column.colId),
+            hasFilter: sheet.filterSpecs.some((f) => f.colId === column.colId),
+            sampleValues,
+            measureText: createCanvasTextMeasurer(canvasRef.current),
+          });
+          updateColumnWidthLocal(sheet.sheetId, column.colId, fitted);
           return;
         }
       }
@@ -514,7 +526,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    if (isSwitchingSheet || editing || headerMenu) return;
+    if (isSwitchingSheet || editing || headerMenu || profileTarget) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
@@ -601,8 +613,12 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
           }
           const res = await api.clearColumnRange(sheet.sheetId, colMeta.colId, selR0, selR1, revision);
           const latest = useWorkspaceStore.getState();
-          if (latest.sheetEpochs[sheet.sheetId] === initial.sheetEpochs[sheet.sheetId]) upsertSheet(res.sheet);
-          else latest.bumpGridVersion();
+          if (latest.sheetEpochs[sheet.sheetId] === initial.sheetEpochs[sheet.sheetId]) {
+            upsertSheet(res.sheet);
+            if (res.sheet.hasActiveView) latest.markViewStale(sheet.sheetId);
+          } else {
+            latest.bumpGridVersion();
+          }
           if (rowSpan > 1) {
             pushToast(
               "success",
@@ -734,7 +750,24 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
           colIndex={headerMenu.colIndex}
           x={headerMenu.x}
           y={headerMenu.y}
+          onOpenProfile={() =>
+            setProfileTarget({
+              colIndex: headerMenu.colIndex,
+              x: headerMenu.x,
+              y: headerMenu.y,
+            })
+          }
           onClose={() => setHeaderMenu(null)}
+        />
+      )}
+
+      {!isSwitchingSheet && profileTarget && sheet.columns[profileTarget.colIndex] && (
+        <ColumnProfilePopover
+          sheet={sheet}
+          column={sheet.columns[profileTarget.colIndex]}
+          x={profileTarget.x}
+          y={profileTarget.y}
+          onClose={() => setProfileTarget(null)}
         />
       )}
     </div>

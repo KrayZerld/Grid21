@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowDownAZ,
   ArrowUpAZ,
+  BarChart3,
   Check,
   Filter,
   Plus,
@@ -23,6 +24,7 @@ import {
   type TopValueItem,
 } from "../../types/grid";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
+import { applyColumnSort, replaceColumnFilter } from "../workspace/viewActions";
 
 interface ColumnHeaderMenuProps {
   sheet: SheetMeta;
@@ -30,6 +32,7 @@ interface ColumnHeaderMenuProps {
   colIndex: number;
   x: number;
   y: number;
+  onOpenProfile?: () => void;
   onClose: () => void;
 }
 
@@ -48,11 +51,13 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
   colIndex,
   x,
   y,
+  onOpenProfile,
   onClose,
 }) => {
   const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
   const pushToast = useWorkspaceStore((s) => s.pushToast);
   const setHeavyOpPrompt = useWorkspaceStore((s) => s.setHeavyOpPrompt);
+  const viewBusy = useWorkspaceStore((s) => Boolean(s.viewBusySheetIds[sheet.sheetId]));
   const [tab, setTab] = useState<"filter" | "type" | "manage">("filter");
   const castSeqRef = useRef(0);
   const mountedRef = useRef(true);
@@ -118,56 +123,31 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
     };
   }, [tab, sheet.sheetId, column.colId, search, pushToast]);
 
-  const handleSort = async (dir: "ASC" | "DESC") => {
-    try {
-      const updated = await api.applySortFilter(
-        sheet.sheetId,
-        [{ colId: column.colId, direction: dir }],
-        sheet.filterSpecs
-      );
-      upsertSheet(updated);
-      onClose();
-    } catch (e) {
-      pushToast("error", formatError(e).message);
-    }
+  const handleSort = async (dir: "ASC" | "DESC", append = false) => {
+    const ok = await applyColumnSort(sheet.sheetId, column.colId, dir, append);
+    if (ok) onClose();
   };
 
   const applyFilter = async (mode: "values" | "condition" | "clear") => {
-    try {
-      const others = sheet.filterSpecs.filter((f) => f.colId !== column.colId);
-      let nextFilters: FilterSpec[] = others;
-      if (mode === "values" && (selectedVals.size > 0 || includeNull)) {
-        nextFilters = [
-          ...others,
-          {
-            colId: column.colId,
-            kind: "values_in",
-            values: Array.from(selectedVals),
-            includeNull,
-          },
-        ];
-      } else if (mode === "condition") {
-        nextFilters = [
-          ...others,
-          {
-            colId: column.colId,
-            kind: condKind,
-            values: [],
-            value: condVal || null,
-            value2: condVal2 || null,
-          },
-        ];
-      }
-      const updated = await api.applySortFilter(
-        sheet.sheetId,
-        sheet.sortSpecs,
-        nextFilters
-      );
-      upsertSheet(updated);
-      onClose();
-    } catch (e) {
-      pushToast("error", formatError(e).message);
+    let nextFilter: FilterSpec | null = null;
+    if (mode === "values" && (selectedVals.size > 0 || includeNull)) {
+      nextFilter = {
+        colId: column.colId,
+        kind: "values_in",
+        values: Array.from(selectedVals),
+        includeNull,
+      };
+    } else if (mode === "condition") {
+      nextFilter = {
+        colId: column.colId,
+        kind: condKind,
+        values: [],
+        value: condVal || null,
+        value2: condVal2 || null,
+      };
     }
+    const ok = await replaceColumnFilter(sheet.sheetId, column.colId, nextFilter);
+    if (ok) onClose();
   };
 
   const handlePreviewCast = async (ty: ColumnType) => {
@@ -309,31 +289,78 @@ export const ColumnHeaderMenu: React.FC<ColumnHeaderMenuProps> = ({
               {column.dataType}
             </span>
           </div>
-          <button
-            onClick={onClose}
-            className="w-6 h-6 rounded-[4px] flex items-center justify-center hover:bg-[var(--swiss-active)] transition-colors cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="shrink-0 flex items-center gap-0.5">
+            {onOpenProfile && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenProfile();
+                }}
+                data-tooltip="列数据剖析（空值 / 分布 / Top 频次）"
+                className="h-6 px-1.5 rounded-[4px] flex items-center gap-1 text-[11px] font-medium text-[var(--swiss-accent)] hover:bg-[var(--swiss-accent-soft)] transition-colors cursor-pointer"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>剖析</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="w-6 h-6 rounded-[4px] flex items-center justify-center hover:bg-[var(--swiss-active)] transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Quick Sort Bar */}
         <div
-          className="grid grid-cols-2 gap-1.5 px-3 py-2 border-b"
+          className="px-3 py-2 border-b space-y-1.5"
           style={{ borderColor: "var(--swiss-rule)" }}
         >
-          <button
-            onClick={() => handleSort("ASC")}
-            className="swiss-btn-secondary flex items-center justify-center gap-1.5 py-1.5 rounded-[4px] text-xs font-medium cursor-pointer"
-          >
-            <ArrowUpAZ className="w-3.5 h-3.5" /> 升序排列
-          </button>
-          <button
-            onClick={() => handleSort("DESC")}
-            className="swiss-btn-secondary flex items-center justify-center gap-1.5 py-1.5 rounded-[4px] text-xs font-medium cursor-pointer"
-          >
-            <ArrowDownAZ className="w-3.5 h-3.5" /> 降序排列
-          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={viewBusy}
+              onClick={(e) => void handleSort("ASC", e.shiftKey)}
+              data-tooltip="点击设为主排序，按住 Shift 追加次排序"
+              className="swiss-btn-secondary flex items-center justify-center gap-1.5 py-1.5 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40"
+            >
+              <ArrowUpAZ className="w-3.5 h-3.5" /> 升序排列
+            </button>
+            <button
+              type="button"
+              disabled={viewBusy}
+              onClick={(e) => void handleSort("DESC", e.shiftKey)}
+              data-tooltip="点击设为主排序，按住 Shift 追加次排序"
+              className="swiss-btn-secondary flex items-center justify-center gap-1.5 py-1.5 rounded-[4px] text-xs font-medium cursor-pointer disabled:opacity-40"
+            >
+              <ArrowDownAZ className="w-3.5 h-3.5" /> 降序排列
+            </button>
+          </div>
+          {sheet.sortSpecs.length > 0 && (
+            <div className="flex items-center justify-between text-[11px] text-[var(--swiss-ink-muted)] pt-0.5">
+              <span>多列次排序</span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={viewBusy}
+                  onClick={() => void handleSort("ASC", true)}
+                  className="px-1.5 py-0.5 rounded-[3px] hover:bg-[var(--swiss-active)] hover:text-[var(--swiss-ink)] transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  + 升序
+                </button>
+                <button
+                  type="button"
+                  disabled={viewBusy}
+                  onClick={() => void handleSort("DESC", true)}
+                  className="px-1.5 py-0.5 rounded-[3px] hover:bg-[var(--swiss-active)] hover:text-[var(--swiss-ink)] transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  + 降序
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Sub-tabs */}

@@ -8,6 +8,7 @@ import type {
   CellEditInput,
   CellEditResult,
   ClearRangeResult,
+  ColumnProfileResponse,
   ColumnType,
   DedupRequest,
   DedupResult,
@@ -61,6 +62,10 @@ export const api = {
     invoke<AppConfig>("update_app_preferences", prefs),
   checkAppUpdate: () => invoke<AppUpdateInfo>("check_app_update"),
   openReleaseUrl: (url: string) => invoke<void>("open_release_url", { url }),
+  takePendingOpenFiles: () => invoke<string[]>("take_pending_open_files"),
+  getColumnProfile: (sheetId: string, colId: string) =>
+    invoke<ColumnProfileResponse>("get_column_profile", { sheetId, colId }),
+  cancelColumnProfile: () => invoke<void>("cancel_column_profile"),
 
   listSheets: () => invoke<SheetMeta[]>("list_sheets"),
   hasUnsavedChanges: () => invoke<boolean>("has_unsaved_changes"),

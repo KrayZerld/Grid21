@@ -212,7 +212,9 @@ export function useCommandItems(): CommandPaletteItem[] {
           icon: <Undo2 className="w-3.5 h-3.5" />,
           run: async () => {
             try {
-              upsertSheet(await api.undo(activeSheet.sheetId));
+              const updated = await api.undo(activeSheet.sheetId);
+              upsertSheet(updated);
+              if (updated.hasActiveView) useWorkspaceStore.getState().markViewStale(updated.sheetId);
             } catch (e) {
               pushToast("error", formatError(e).message);
             }
@@ -229,7 +231,9 @@ export function useCommandItems(): CommandPaletteItem[] {
           icon: <Redo2 className="w-3.5 h-3.5" />,
           run: async () => {
             try {
-              upsertSheet(await api.redo(activeSheet.sheetId));
+              const updated = await api.redo(activeSheet.sheetId);
+              upsertSheet(updated);
+              if (updated.hasActiveView) useWorkspaceStore.getState().markViewStale(updated.sheetId);
             } catch (e) {
               pushToast("error", formatError(e).message);
             }

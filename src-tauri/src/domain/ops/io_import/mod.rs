@@ -48,6 +48,19 @@ pub(super) fn ensure_unique_col_names(raw_names: Vec<String>) -> Vec<String> {
     out
 }
 
+fn import_format(ext: &str) -> Option<&'static str> {
+    match ext.to_ascii_lowercase().as_str() {
+        "csv" | "tsv" | "txt" => Some("csv"),
+        "xlsx" | "xls" | "xlsm" => Some("xlsx"),
+        "parquet" => Some("parquet"),
+        _ => None,
+    }
+}
+
+pub fn is_supported_import_extension(ext: &str) -> bool {
+    import_format(ext).is_some()
+}
+
 pub fn import_file<F>(
     ws: &WorkspaceManager,
     file_path: &str,
@@ -69,8 +82,8 @@ where
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    match ext.as_str() {
-        "csv" | "tsv" | "txt" => {
+    match import_format(&ext) {
+        Some("csv") => {
             on_progress("detect", Some(5.0), "正在探测编码与分隔符...");
             let (encoding, delimiter) = detect_encoding_and_delim(path)?;
             let spec = ImportSpec {
@@ -86,13 +99,13 @@ where
             let meta = import_csv_inner(ws, &spec, None, &mut on_progress)?;
             Ok(vec![meta])
         }
-        "xlsx" | "xls" | "xlsm" => xlsx::import_xlsx_all_sheets(ws, file_path, &mut on_progress),
-        "parquet" => {
+        Some("xlsx") => xlsx::import_xlsx_all_sheets(ws, file_path, &mut on_progress),
+        Some("parquet") => {
             let meta = import_parquet_inner(ws, file_path, None, &mut on_progress)?;
             Ok(vec![meta])
         }
         _ => Err(GridError::InvalidArgument(format!(
-            "暂不支持的文件格式: .{}（支持 .csv / .tsv / .xlsx / .parquet）",
+            "暂不支持的文件格式: .{}（支持 .csv / .tsv / .txt / .xlsx / .xls / .xlsm / .parquet）",
             ext
         ))),
     }

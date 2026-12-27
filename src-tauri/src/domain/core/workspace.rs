@@ -46,7 +46,7 @@ impl WorkspaceInner {
             return Err(GridError::SheetNotFound(sheet_id.to_string()));
         }
         if self.sheet_revision(sheet_id) != expected {
-            return Err(GridError::InvalidArgument(
+            return Err(GridError::Conflict(
                 "目标表在计算期间已被其他操作修改，为避免覆盖最新更改已取消本次替换，请重试".into(),
             ));
         }

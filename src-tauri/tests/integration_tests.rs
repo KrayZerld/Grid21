@@ -256,7 +256,7 @@ fn stale_autofill_after_undo_keeps_redo_history() {
             formula_expr: edit.formula_hint,
         },
     );
-    assert!(matches!(result, Err(GridError::InvalidArgument(_))));
+    assert!(matches!(result, Err(GridError::Conflict(_))));
     assert_eq!(revision(&ws, &id), before);
     assert!(ws.list_sheets().unwrap()[0].can_redo);
     structure::redo(&ws, &id).unwrap();
@@ -602,10 +602,10 @@ fn test_delta_undo_redo_filter_view_and_magic_null_string() {
             value: Some("wrong row".into()),
         }],
     );
-    assert!(matches!(stale, Err(GridError::InvalidArgument(_))));
+    assert!(matches!(stale, Err(GridError::Conflict(_))));
     assert!(matches!(
         structure::paste_tsv(&ws, &sheet.sheet_id, null_vp.revision, 0, 0, "wrong", false),
-        Err(GridError::InvalidArgument(_))
+        Err(GridError::Conflict(_))
     ));
     assert!(
         structure::clear_column_range(&ws, &sheet.sheet_id, "c1", 0, 0, null_vp.revision).is_err()
@@ -918,7 +918,7 @@ fn reload_rejects_edits_during_staging_and_preserves_undo() {
         }
     });
     assert!(edited);
-    assert!(matches!(result, Err(GridError::InvalidArgument(_))));
+    assert!(matches!(result, Err(GridError::Conflict(_))));
     let cell = || view::get_viewport(&ws, id, 0, 1, 0, 2).unwrap().cells[0][1].clone();
     assert_eq!(cell().as_deref(), Some("new edit"));
     structure::undo(&ws, id).unwrap();
@@ -2059,4 +2059,136 @@ fn test_security_audit_regressions_sql_bypass_i64_min_parquet_preview_and_revisi
     assert!(matches!(missing_reload, GridError::SheetNotFound(_)));
 
     ws.shutdown_cleanup();
+}
+
+#[test]
+fn profile_and_top_values_preserve_visible_pending_edits() {
+    use grid21_lib::domain::ops::profile::{get_column_profile, ProfileSlot};
+    let (_dir, ws) = make_test_ws();
+    let id = ws
+        .create_blank_sheet(None, Some(5), Some(2))
+        .unwrap()
+        .sheet_id;
+    let phys = WorkspaceManager::phys_table_name(&id);
+    ws.inner.lock().unwrap().conn.execute_batch(&format!(
+        "UPDATE {phys} SET c0 = CASE __rid WHEN 0 THEN 'old' WHEN 1 THEN '' WHEN 2 THEN 'a' WHEN 3 THEN 'b' ELSE 'hidden' END, c1 = CASE WHEN __rid < 4 THEN 'keep' ELSE 'hide' END"
+    )).unwrap();
+    view::apply_sort_filter(
+        &ws,
+        &id,
+        vec![],
+        vec![FilterSpec {
+            col_id: "c1".into(),
+            kind: FilterKind::ValuesIn,
+            values: vec!["keep".into()],
+            include_null: false,
+            value: None,
+            value2: None,
+        }],
+    )
+    .unwrap();
+    structure::edit_cells(
+        &ws,
+        &id,
+        revision(&ws, &id),
+        vec![
+            CellEditInput {
+                view_row: 0,
+                col_id: "c0".into(),
+                value: None,
+            },
+            CellEditInput {
+                view_row: 2,
+                col_id: "c0".into(),
+                value: Some("New值".into()),
+            },
+        ],
+    )
+    .unwrap();
+    let rev = revision(&ws, &id);
+    let menu = view::get_column_top_values(&ws, &id, "c0", None, 100).unwrap();
+    assert_eq!(menu.len(), 4);
+    assert!(menu.iter().any(|v| v.value.is_none()));
+    assert!(menu.iter().any(|v| v.value.as_deref() == Some("")));
+    let found = view::get_column_top_values(&ws, &id, "c0", Some("NEW"), 100).unwrap();
+    assert_eq!(found[0].value.as_deref(), Some("New值"));
+    // 列头候选值应排除本列自身筛选条件，便于追加或切换本列筛选值
+    let self_menu = view::get_column_top_values(&ws, &id, "c1", None, 100).unwrap();
+    assert!(self_menu.iter().any(|v| v.value.as_deref() == Some("keep")));
+    assert!(self_menu.iter().any(|v| v.value.as_deref() == Some("hide")));
+    let p = get_column_profile(&ws, &id, "c0", ProfileSlot::default().begin()).unwrap();
+    assert!(p.is_active_view);
+    assert_eq!(
+        (
+            p.revision,
+            p.total_rows,
+            p.null_count,
+            p.empty_string_count,
+            p.non_empty_count
+        ),
+        (rev, 4, 1, 1, 2)
+    );
+    assert_eq!(
+        (p.min_length, p.max_length, p.distinct_approx),
+        (Some(1), Some(4), 2)
+    );
+    assert_eq!(
+        (p.top_values[0].value.as_ref(), p.top_values[0].count),
+        (None, 2)
+    );
+    assert_eq!(ws.inner.lock().unwrap().deltas[&id].pending_cell_count(), 2);
+    let viewport = view::get_viewport(&ws, &id, 0, 4, 0, 1).unwrap();
+    assert!(viewport.delta_flags[0][0] && viewport.delta_flags[2][0]);
+    let physical: String = ws
+        .inner
+        .lock()
+        .unwrap()
+        .conn
+        .query_row(&format!("SELECT c0 FROM {phys} WHERE __rid=0"), [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(physical, "old");
+}
+
+#[test]
+fn profile_numeric_nulls_precision_and_cancellation() {
+    use grid21_lib::domain::ops::profile::{get_column_profile, ProfileSlot};
+    let (_dir, ws) = make_test_ws();
+    let id = ws
+        .create_blank_sheet(None, Some(3), Some(1))
+        .unwrap()
+        .sheet_id;
+    structure::cast_column_apply(&ws, &id, "c0", ColumnType::BigInt, false).unwrap();
+    let slot = ProfileSlot::default();
+    let stale = slot.begin();
+    let p = get_column_profile(&ws, &id, "c0", slot.begin()).unwrap();
+    assert!(matches!(
+        get_column_profile(&ws, &id, "c0", stale),
+        Err(GridError::QueryInterrupted)
+    ));
+    assert_eq!(
+        (p.avg_value, p.p50_approx, p.min_value, p.null_count),
+        (None, None, None, 3)
+    );
+    structure::paste_tsv(
+        &ws,
+        &id,
+        revision(&ws, &id),
+        0,
+        0,
+        "9007199254740993\n2\n1",
+        false,
+    )
+    .unwrap();
+    let p = get_column_profile(&ws, &id, "c0", slot.begin()).unwrap();
+    assert_eq!(p.max_value.as_deref(), Some("9007199254740993"));
+    assert_eq!(p.min_value.as_deref(), Some("1"));
+    assert_eq!(p.p50_approx, Some(2.0));
+    assert!(p.avg_value.unwrap().is_finite());
+    assert_eq!(
+        (p.empty_string_count, p.min_length, p.max_length),
+        (0, None, None)
+    );
+    assert_eq!(ws.inner.lock().unwrap().deltas[&id].pending_cell_count(), 3);
 }

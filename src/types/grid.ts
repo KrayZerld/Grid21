@@ -103,6 +103,28 @@ export interface TopValueItem {
   count: number;
 }
 
+export interface ColumnProfileResponse {
+  sheetId: string;
+  colId: string;
+  colName: string;
+  dataType: ColumnType;
+  revision: number;
+  isActiveView: boolean;
+  totalRows: number;
+  nonEmptyCount: number;
+  nullCount: number;
+  emptyStringCount: number;
+  distinctApprox: number;
+  minValue: string | null;
+  maxValue: string | null;
+  avgValue: number | null;
+  p50Approx: number | null;
+  minLength: number | null;
+  maxLength: number | null;
+  topValues: TopValueItem[];
+  elapsedMs: number;
+}
+
 export interface CellEditInput {
   viewRow: number;
   colId: string;

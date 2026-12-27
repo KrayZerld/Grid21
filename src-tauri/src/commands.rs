@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::domain::core::error::{GridError, GridResult};
 use crate::domain::core::types::{
-    ColumnType, ExportConfig, FilterSpec, ImportSpec, ProgressPayload, SelectionStats, SheetMeta,
-    SortSpec, SqlSnippet, TopValueItem, ViewportResponse,
+    ColumnProfileResponse, ColumnType, ExportConfig, FilterSpec, ImportSpec, ProgressPayload,
+    SelectionStats, SheetMeta, SortSpec, SqlSnippet, TopValueItem, ViewportResponse,
 };
 use crate::domain::core::workspace::{CloseSheetResult, WorkspaceManager};
 use crate::domain::ops::{
@@ -16,6 +16,7 @@ use crate::domain::ops::{
     join_dedup::{
         self, DedupRequest, DedupResult, JoinRequest, JoinResult, MergeRequest, MergeResult,
     },
+    profile::{self, ProfileSlot},
     sql_console::{self, SqlQueryResult},
     structure::{
         self, CastPreviewResponse, CellEditInput, CellEditResult, ClearRangeResult, FindMatch,
@@ -26,6 +27,7 @@ use crate::domain::ops::{
 
 use crate::shell::config::{AppConfig, ConfigStore};
 use crate::shell::error::{AppError, AppResult};
+use crate::shell::open_files::PendingOpenFiles;
 use crate::shell::update_check::{
     check_app_update as fetch_app_update, open_allowed_release_url, AppUpdateInfo,
 };
@@ -253,6 +255,31 @@ pub async fn materialize_view(
 ) -> GridResult<SheetMeta> {
     let ws_arc = Arc::clone(&ws);
     run_blocking(move || view::materialize_view(&ws_arc, &sheet_id)).await
+}
+
+#[tauri::command]
+pub async fn take_pending_open_files(
+    pending: State<'_, Arc<PendingOpenFiles>>,
+) -> GridResult<Vec<String>> {
+    let pending = Arc::clone(&pending);
+    run_blocking(move || Ok(pending.take())).await
+}
+
+#[tauri::command]
+pub async fn get_column_profile(
+    ws: State<'_, SharedWorkspace>,
+    slot: State<'_, ProfileSlot>,
+    sheet_id: String,
+    col_id: String,
+) -> GridResult<ColumnProfileResponse> {
+    let ws = Arc::clone(&ws);
+    let request = slot.begin();
+    run_blocking(move || profile::get_column_profile(&ws, &sheet_id, &col_id, request)).await
+}
+
+#[tauri::command]
+pub fn cancel_column_profile(slot: State<'_, ProfileSlot>) {
+    slot.cancel();
 }
 
 #[tauri::command]
@@ -658,4 +685,20 @@ pub async fn delete_sql_snippet(
 ) -> GridResult<Vec<SqlSnippet>> {
     let ws_arc = Arc::clone(&ws);
     run_blocking(move || ws_arc.delete_sql_snippet(&id)).await
+}
+
+#[cfg(test)]
+mod column_error_tests {
+    use super::*;
+
+    #[test]
+    fn conflicts_and_interruptions_are_distinct() {
+        let error = GridError::Conflict(profile::STALE_COLUMN.into());
+        assert_eq!(serde_json::to_value(error).unwrap()["code"], "CONFLICT");
+        let error = GridError::QueryInterrupted;
+        assert_eq!(
+            serde_json::to_value(error).unwrap()["code"],
+            "QUERY_INTERRUPTED"
+        );
+    }
 }

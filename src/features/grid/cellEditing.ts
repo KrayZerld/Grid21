@@ -43,8 +43,10 @@ export async function pasteClipboard(sheet: SheetMeta): Promise<boolean> {
   };
   const apply = (updated: SheetMeta) => {
     const latest = useWorkspaceStore.getState();
-    if (latest.sheetEpochs[sheetId] === initial.sheetEpochs[sheetId]) latest.upsertSheet(updated);
-    else latest.bumpGridVersion();
+    if (latest.sheetEpochs[sheetId] === initial.sheetEpochs[sheetId]) {
+      latest.upsertSheet(updated);
+      if (updated.hasActiveView) latest.markViewStale(sheetId);
+    } else latest.bumpGridVersion();
   };
   if (!validTarget()) return false;
   try {
@@ -166,6 +168,7 @@ export async function commitCellDraft(
       return;
     }
     state.upsertSheet(res.sheet);
+    if (res.sheet.hasActiveView) state.markViewStale(sheetId);
     if (state.activeSheetId !== sheetId || state.selection !== selection) return;
     state.setLastFormulaHint(res.formulaHint ? { sheetId, row, colId, revision: res.revision, expr: res.formulaHint } : null);
     if (res.formulaHint) state.pushToast("info", "列级公式已计算单格，双击填充柄可向量化铺满整列");

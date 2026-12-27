@@ -65,7 +65,9 @@ export const TopToolbar: React.FC = () => {
   const handleUndo = async () => {
     if (!activeSheet || !ready) return;
     try {
-      upsertSheet(await api.undo(activeSheet.sheetId));
+      const updated = await api.undo(activeSheet.sheetId);
+      upsertSheet(updated);
+      if (updated.hasActiveView) useWorkspaceStore.getState().markViewStale(updated.sheetId);
     } catch (e) {
       pushToast("error", formatError(e).message);
     }
@@ -74,7 +76,9 @@ export const TopToolbar: React.FC = () => {
   const handleRedo = async () => {
     if (!activeSheet || !ready) return;
     try {
-      upsertSheet(await api.redo(activeSheet.sheetId));
+      const updated = await api.redo(activeSheet.sheetId);
+      upsertSheet(updated);
+      if (updated.hasActiveView) useWorkspaceStore.getState().markViewStale(updated.sheetId);
     } catch (e) {
       pushToast("error", formatError(e).message);
     }

@@ -89,7 +89,7 @@ export function requestDeleteSelectedRows(activeSheet: SheetMeta) {
 export const SUPPORTED_FILE_FILTERS = [
   {
     name: "表格与列式数据",
-    extensions: ["csv", "tsv", "txt", "xlsx", "xls", "parquet"],
+    extensions: ["csv", "tsv", "txt", "xlsx", "xls", "xlsm", "parquet"],
   },
 ];
 
