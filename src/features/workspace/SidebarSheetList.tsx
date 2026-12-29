@@ -184,7 +184,7 @@ export const SidebarSheetList: React.FC = () => {
         className="h-8 px-2.5 flex items-center justify-between gap-1 border-b shrink-0"
         style={{ borderColor: "var(--swiss-rule)" }}
       >
-        <span className="swiss-mono-label">Sheets</span>
+        <span className="swiss-mono-label">TOPS</span>
         <span
           className="px-1.5 py-[1px] rounded-[3px] font-mono text-[10px] tabular-nums bg-[var(--swiss-hover)] text-[var(--swiss-ink-secondary)] shrink-0"
           data-tooltip={`当前共打开 ${sheets.length} 张表`}

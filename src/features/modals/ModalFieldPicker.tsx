@@ -104,7 +104,7 @@ export const ModalFieldPicker: React.FC<ModalFieldPickerProps> = ({
             type="button"
             disabled={controlsDisabled}
             onClick={onSelectAll}
-            className="text-xs opacity-75 hover:opacity-100 hover:underline cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:no-underline"
+            className="text-[11px] font-medium text-[var(--swiss-accent)] hover:underline underline-offset-4 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:no-underline"
           >
             全选
           </button>
@@ -112,7 +112,7 @@ export const ModalFieldPicker: React.FC<ModalFieldPickerProps> = ({
             type="button"
             disabled={controlsDisabled}
             onClick={onClearAll}
-            className="text-xs opacity-75 hover:opacity-100 hover:underline cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:no-underline"
+            className="text-[11px] text-[var(--swiss-ink-muted)] hover:text-[var(--swiss-ink)] hover:underline underline-offset-4 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:no-underline"
           >
             清空
           </button>
@@ -123,7 +123,7 @@ export const ModalFieldPicker: React.FC<ModalFieldPickerProps> = ({
         emptyContent
       ) : (
         <div
-          className="max-h-48 overflow-y-auto rounded-[5px] border p-2 grid grid-cols-2 gap-1"
+          className="max-h-48 overflow-y-auto rounded-[4px] border p-2 grid grid-cols-2 gap-1"
           style={{
             backgroundColor: "var(--swiss-bg)",
             borderColor: "var(--swiss-rule)",
@@ -137,8 +137,8 @@ export const ModalFieldPicker: React.FC<ModalFieldPickerProps> = ({
               return (
                 <label
                   key={item.id}
-                  className={`flex items-center gap-2 px-2 py-1 rounded-[3px] cursor-pointer transition-colors hover:bg-[var(--swiss-hover)] ${
-                    checked ? "bg-[var(--swiss-accent-soft)]" : ""
+                  className={`flex items-center gap-2 px-2 py-1 rounded-[3px] cursor-pointer transition-colors hover:bg-[color-mix(in_srgb,var(--swiss-accent)_12%,transparent)] ${
+                    checked ? "bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)]" : ""
                   }`}
                   data-tooltip={`${item.name} (${item.typeTitle ?? item.dataType})`}
                 >

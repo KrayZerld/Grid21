@@ -1,5 +1,4 @@
 import React, { useMemo, useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
 import { api } from "../../api/tauri";
 import { ModalShell, SwissSelect, SwissSwitch } from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
@@ -9,6 +8,8 @@ import {
   type GroupByAggFunc,
 } from "../../types/grid";
 import { ModalFieldPicker } from "./ModalFieldPicker";
+import { ModalOutputSection } from "./ModalOutputSection";
+import { ModalRuleList, ModalRuleRow } from "./ModalRuleList";
 
 interface AggDraftRow {
   id: number;
@@ -220,210 +221,204 @@ export const GroupByModal: React.FC = () => {
         if (!busy) setActiveModal(null);
       }}
       eyebrow="GROUP BY · AGGREGATE"
-      maxWidthClassName="max-w-3xl"
+      maxWidthClassName="max-w-4xl"
     >
       <div className="flex flex-col max-h-[calc(100vh-5rem)]">
-        <div className="p-5 space-y-4 overflow-y-auto text-[13px]">
-          {/* 数据源与视图范围 */}
-          <div className="grid grid-cols-2 gap-3 items-end">
-            <div className="space-y-1.5">
-              <div className="text-[12px] font-medium opacity-85">数据源表</div>
-              <SwissSelect
-                ariaLabel="数据源表"
-                value={sheet.sheetId}
-                onChange={handleChangeSheet}
-                options={sheets.map((s) => ({
-                  value: s.sheetId,
-                  label: `${s.alias} (${s.totalRows.toLocaleString()} 行)`,
-                }))}
-                disabled={busy}
-                className="w-full"
-              />
-            </div>
-
-            <div className="flex items-center justify-between h-8 px-2.5 rounded-[4px] border border-[var(--swiss-rule)] bg-[var(--swiss-surface-alt)]">
-              <span className="text-[12px] text-[var(--swiss-ink-secondary)]">
-                仅统计当前筛选视图
-                {!sheet.hasActiveView && (
-                  <span className="ml-1 text-[11px] text-[var(--swiss-ink-muted)]">（当前未筛选）</span>
-                )}
-              </span>
-              <SwissSwitch
-                checked={sheet.hasActiveView && useActiveView}
-                onToggle={() => setUseActiveView((v) => !v)}
-                disabled={busy || !sheet.hasActiveView}
-                ariaLabel="仅统计当前筛选视图"
-              />
-            </div>
-          </div>
-
-          {/* 分组列（0~10） */}
-          <div className="space-y-1">
-            <ModalFieldPicker
-              label="分组字段 (0~10 列，不选则输出全表总计)"
-              items={fieldItems}
-              selectedIds={selectedGroupSet}
-              search={colSearch}
-              onSearchChange={setColSearch}
-              onToggle={toggleGroupCol}
-              onSelectAll={() => {
-                setGroupCols((prev) => {
-                  const next = [...prev];
-                  for (const c of sheet.columns) {
-                    if (next.length >= 10) break;
-                    if (!next.includes(c.colId)) next.push(c.colId);
-                  }
-                  return next;
-                });
-                if (sheet.columns.length > 10) {
-                  pushToast("info", "已保留已选分组列并补齐至 10 列上限");
-                }
-              }}
-              onClearAll={() => setGroupCols([])}
-              disabled={busy}
-            />
-            <p className="text-[11px] text-[var(--swiss-ink-muted)]">
-              注：NULL 与空字符串 (&quot;&quot;) 按 DuckDB 原生语义各自独立成组；结果始终输出为新表，不修改原表。
-            </p>
-          </div>
-
-          {/* 聚合指标列表 */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="text-[12px] font-medium opacity-85">
-                聚合指标 ({aggs.length} / 20)
+        <div className="grid grid-cols-1 lg:grid-cols-12 overflow-y-auto text-[12.5px]">
+          {/* 左栏：01 · SOURCE / 02 · GROUP BY */}
+          <div className="lg:col-span-6 px-5 py-4 lg:pr-6 lg:border-r lg:border-[var(--swiss-rule)] divide-y divide-[var(--swiss-rule)]">
+            <section className="pb-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>01 · SOURCE</span>
+                <span className="tracking-[0.12em] tabular-nums">
+                  {sheet.totalRows.toLocaleString()} ROWS
+                </span>
               </div>
-              <button
-                type="button"
-                disabled={busy || aggs.length >= 20}
-                onClick={addAggRow}
-                className="swiss-btn-secondary inline-flex items-center gap-1 px-2.5 h-7 rounded-[3px] text-[11.5px] font-medium cursor-pointer disabled:opacity-40"
-              >
-                <Plus className="w-3.5 h-3.5" /> 添加指标
-              </button>
-            </div>
 
-            <div className="space-y-1.5">
-              {aggs.map((row) => {
-                const needsCol = row.func !== "count_all";
-                const needNumeric = row.func === "sum" || row.func === "avg";
-                const candidates = needNumeric ? numericCols : sheet.columns;
-                return (
-                  <div
-                    key={row.id}
-                    className="grid grid-cols-[160px_1fr_150px_28px] gap-2 items-center"
-                  >
-                    <SwissSelect
-                      ariaLabel="聚合函数"
-                      size="sm"
-                      value={row.func}
-                      onChange={(fn) => updateAggRow(row.id, { func: fn })}
-                      options={AGG_FUNC_OPTIONS}
-                      disabled={busy}
-                      className="w-full"
-                    />
+              <div className="space-y-2.5">
+                <SwissSelect
+                  ariaLabel="数据源表"
+                  size="sm"
+                  value={sheet.sheetId}
+                  onChange={handleChangeSheet}
+                  options={sheets.map((s) => ({
+                    value: s.sheetId,
+                    label: `${s.alias} (${s.totalRows.toLocaleString()} 行)`,
+                  }))}
+                  disabled={busy}
+                  className="w-full"
+                />
 
-                    {needsCol ? (
-                      <SwissSelect
-                        ariaLabel="目标列"
-                        size="sm"
-                        value={row.colId}
-                        onChange={(cid) => updateAggRow(row.id, { colId: cid })}
-                        options={
-                          candidates.length > 0
-                            ? candidates.map((c) => ({
-                                value: c.colId,
-                                label: `${c.name} (${c.dataType})`,
-                              }))
-                            : [{ value: "", label: "无可用数值列", disabled: true }]
-                        }
-                        disabled={busy || candidates.length === 0}
-                        className="w-full"
-                      />
-                    ) : (
-                      <div className="h-7 px-2.5 flex items-center rounded-[4px] border border-[var(--swiss-rule)] bg-[var(--swiss-surface-alt)] font-mono text-[11.5px] text-[var(--swiss-ink-muted)]">
-                        * (全部行)
-                      </div>
-                    )}
+                <div className="flex items-center justify-between h-8 px-2.5 rounded-[3px] border border-[var(--swiss-rule)] bg-[var(--swiss-surface)]">
+                  <span className="text-xs text-[var(--swiss-ink-secondary)]">
+                    仅统计当前筛选视图
+                  </span>
+                  <SwissSwitch
+                    checked={sheet.hasActiveView && useActiveView}
+                    onToggle={() => setUseActiveView((v) => !v)}
+                    disabled={busy || !sheet.hasActiveView}
+                    ariaLabel="仅统计当前筛选视图"
+                  />
+                </div>
+              </div>
+            </section>
 
-                    <input
-                      value={row.outputName}
-                      onChange={(e) => updateAggRow(row.id, { outputName: e.target.value })}
-                      disabled={busy}
-                      placeholder="自动命名"
-                      className="swiss-input h-7 px-2 text-[12px] rounded-[4px]"
-                    />
+            <section className="pt-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>02 · GROUP BY</span>
+                <span className="tracking-[0.12em] tabular-nums">
+                  {groupCols.length} / 10
+                </span>
+              </div>
 
-                    <button
-                      type="button"
-                      disabled={busy || aggs.length <= 1}
-                      onClick={() => removeAggRow(row.id)}
-                      aria-label="删除此聚合指标"
-                      className="w-7 h-7 rounded-[4px] flex items-center justify-center text-[var(--swiss-ink-muted)] hover:text-[var(--swiss-danger-ink)] hover:bg-[var(--swiss-active)] cursor-pointer disabled:opacity-30"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+              <ModalFieldPicker
+                label="分组字段（不选则全表总计）"
+                items={fieldItems}
+                selectedIds={selectedGroupSet}
+                search={colSearch}
+                onSearchChange={setColSearch}
+                onToggle={toggleGroupCol}
+                onSelectAll={() => {
+                  setGroupCols((prev) => {
+                    const next = [...prev];
+                    for (const c of sheet.columns) {
+                      if (next.length >= 10) break;
+                      if (!next.includes(c.colId)) next.push(c.colId);
+                    }
+                    return next;
+                  });
+                  if (sheet.columns.length > 10) {
+                    pushToast("info", "已保留已选分组列并补齐至 10 列上限");
+                  }
+                }}
+                onClearAll={() => setGroupCols([])}
+                disabled={busy}
+              />
+            </section>
           </div>
 
-          {/* 排序与输出表名 */}
-          <div className="grid grid-cols-2 gap-3 pt-1">
-            <div className="space-y-1.5">
-              <div className="text-[12px] font-medium opacity-85">结果排序</div>
-              <SwissSelect
-                ariaLabel="结果排序"
-                value={sortMode}
-                onChange={setSortMode}
-                options={[
-                  { value: "group_asc" as const, label: "按分组列升序" },
-                  { value: "first_agg_desc" as const, label: "按首个聚合指标降序 (Top 排行)" },
-                ]}
-                disabled={busy}
-                className="w-full"
-              />
-            </div>
+          {/* 右栏：03 · AGGREGATIONS / 04 · SORT & OUTPUT */}
+          <div className="lg:col-span-6 px-5 py-4 lg:pl-6 border-t lg:border-t-0 border-[var(--swiss-rule)] flex flex-col justify-between gap-4">
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>03 · AGGREGATIONS</span>
+                <span className="tracking-[0.12em] tabular-nums">{aggs.length} / 20</span>
+              </div>
 
-            <div className="space-y-1.5">
-              <div className="text-[12px] font-medium opacity-85">新表名称（可选）</div>
-              <input
-                value={outputName}
-                onChange={(e) => setOutputName(e.target.value)}
+              <ModalRuleList
+                title="聚合指标"
+                rowCount={aggs.length}
+                addTooltip="添加聚合指标"
+                addDisabled={busy || aggs.length >= 20}
+                onAdd={addAggRow}
+              >
+                {aggs.map((row) => {
+                  const needsCol = row.func !== "count_all";
+                  const needNumeric = row.func === "sum" || row.func === "avg";
+                  const candidates = needNumeric ? numericCols : sheet.columns;
+                  return (
+                    <ModalRuleRow
+                      key={row.id}
+                      onRemove={aggs.length > 1 ? () => removeAggRow(row.id) : undefined}
+                      removeDisabled={busy}
+                      removeLabel="删除聚合指标"
+                    >
+                      <SwissSelect
+                        ariaLabel="聚合函数"
+                        size="sm"
+                        value={row.func}
+                        onChange={(fn) => updateAggRow(row.id, { func: fn })}
+                        options={AGG_FUNC_OPTIONS}
+                        disabled={busy}
+                        className="w-36 shrink-0"
+                      />
+
+                      {needsCol ? (
+                        <SwissSelect
+                          ariaLabel="目标列"
+                          size="sm"
+                          value={row.colId}
+                          onChange={(cid) => updateAggRow(row.id, { colId: cid })}
+                          options={
+                            candidates.length > 0
+                              ? candidates.map((c) => ({
+                                  value: c.colId,
+                                  label: `${c.name} (${c.dataType})`,
+                                }))
+                              : [{ value: "", label: "无可用数值列", disabled: true }]
+                          }
+                          disabled={busy || candidates.length === 0}
+                          className="flex-1 min-w-0"
+                        />
+                      ) : (
+                        <div className="flex-1 min-w-0 h-7 px-2.5 flex items-center rounded-[3px] border border-[var(--swiss-rule)] bg-[var(--swiss-bg)] font-mono text-[11.5px] text-[var(--swiss-ink-muted)]">
+                          * (全部行)
+                        </div>
+                      )}
+
+                      <input
+                        value={row.outputName}
+                        onChange={(e) => updateAggRow(row.id, { outputName: e.target.value })}
+                        disabled={busy}
+                        placeholder="自动命名"
+                        className="swiss-field w-28 shrink-0 h-7 px-2 text-xs rounded-[3px]"
+                      />
+                    </ModalRuleRow>
+                  );
+                })}
+              </ModalRuleList>
+            </section>
+
+            <section className="space-y-3 pt-3 border-t border-[var(--swiss-rule)]">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>04 · SORT &amp; OUTPUT</span>
+                <span className="tracking-[0.12em]">NEW SHEET</span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-[var(--swiss-ink-secondary)]">
+                  结果排序
+                </span>
+                <SwissSelect
+                  ariaLabel="结果排序"
+                  size="sm"
+                  value={sortMode}
+                  onChange={setSortMode}
+                  options={[
+                    { value: "group_asc" as const, label: "按分组列升序" },
+                    { value: "first_agg_desc" as const, label: "按首个聚合指标降序" },
+                  ]}
+                  disabled={busy}
+                  className="w-56"
+                />
+              </div>
+
+              <ModalOutputSection
+                showNewSheetName
+                outputName={outputName}
+                onOutputNameChange={setOutputName}
+                outputNamePlaceholder={`${sheet.alias}_group`}
                 disabled={busy}
-                placeholder={`${sheet.alias}_group`}
-                className="swiss-input w-full h-8 px-2.5 text-[12.5px] rounded-[4px]"
               />
-            </div>
+            </section>
           </div>
         </div>
 
         <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-[var(--swiss-rule)]">
-          {busy ? (
-            <button
-              type="button"
-              onClick={handleCancelOp}
-              className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer"
-            >
-              取消任务
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setActiveModal(null)}
-              className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer"
-            >
-              取消
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => (busy ? void handleCancelOp() : setActiveModal(null))}
+            className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer"
+          >
+            取消
+          </button>
           <button
             type="button"
             disabled={!canRun}
             onClick={() => void handleRun()}
             className="swiss-btn-primary px-4 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
           >
-            {busy ? "汇总计算中…" : "生成汇总表"}
+            {busy ? "处理中..." : "确认"}
           </button>
         </div>
       </div>

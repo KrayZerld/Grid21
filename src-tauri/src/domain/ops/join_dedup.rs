@@ -56,6 +56,8 @@ pub struct DedupRequest {
     /// "new_sheet" | "replace_current"
     pub output_mode: String,
     pub export_duplicates_sheet: bool,
+    #[serde(default)]
+    pub output_sheet_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -642,8 +644,14 @@ pub fn run_dedup(ws: &WorkspaceManager, req: DedupRequest) -> GridResult<DedupRe
     } else {
         let new_id = WorkspaceManager::next_sheet_id();
         let new_phys = WorkspaceManager::phys_table_name(&new_id);
-        let dedup_alias =
-            WorkspaceManager::ensure_unique_alias(&inner.sheets, &format!("{}_dedup", src.alias));
+        let base_alias = req
+            .output_sheet_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("{}_dedup", src.alias));
+        let dedup_alias = WorkspaceManager::ensure_unique_alias(&inner.sheets, &base_alias);
         let new_meta = SheetMeta {
             sheet_id: new_id.clone(),
             alias: dedup_alias,

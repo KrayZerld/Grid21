@@ -5,85 +5,44 @@
    ============================================================ */
 :root {
   /* Grid21 钢蓝数字语义色（与松石绿主色防撞色） */
-  --grid-num-fg: #2b5b84;
-  --grid-num-soft: rgba(43, 91, 132, 0.09);
+  --grid-num-fg: #25557d;
+  --grid-num-soft: rgba(37, 85, 125, 0.085);
 
   --grid-accent-ink: #135c4a;
-  --grid-danger-ink-on: #fcfcfb;
+  --grid-danger-ink-on: #ffffff;
 
-  /* Canvas Grid Tokens Light */
-  --grid-bg: #fcfcfb;
-  --grid-zebra: #f7f7f5;
-  --grid-header-bg: #f3f3f1;
-  --grid-header-hover: #eaeae6;
-  --grid-header-active-bg: rgba(31, 138, 112, 0.085);
-  --grid-line: #e7e7e3;
-  --grid-line-v: rgba(124, 126, 130, 0.16);
-  --grid-header-line: #dadad5;
+  /* Canvas Grid Tokens Light (Refined 0.5.1) */
+  --grid-bg: #ffffff;
+  --grid-zebra: #fafaf8;
+  --grid-header-bg: #f5f5f2;
+  --grid-header-hover: #ecece8;
+  --grid-header-active-bg: rgba(27, 122, 99, 0.09);
+  --grid-line: #eaeae5;
+  --grid-line-v: rgba(24, 25, 27, 0.085);
+  --grid-header-line: #dadad4;
   --grid-header-rule: #2c2e33;
   --grid-text: #18191b;
-  --grid-muted: #7c7e82;
-  --grid-null-text: #a4a6aa;
-  --grid-selection-fill: rgba(31, 138, 112, 0.09);
-  --grid-selection-border: #1f8a70;
+  --grid-muted: #787a80;
+  --grid-null-text: #a5a7ac;
+  --grid-selection-fill: rgba(27, 122, 99, 0.085);
+  --grid-selection-border: #1b7a63;
   --grid-delta-dot: #d97706;
-  --grid-row-hover: rgba(24, 25, 27, 0.026);
+  --grid-row-hover: rgba(24, 25, 27, 0.028);
 
   /* 表头内敛等宽印刷小标 */
-  --grid-badge-text-bg: rgba(76, 78, 82, 0.08);
-  --grid-badge-text-fg: #4c4e52;
-  --grid-badge-num-bg: rgba(43, 91, 132, 0.1);
-  --grid-badge-num-fg: #2b5b84;
-  --grid-badge-date-bg: rgba(107, 78, 113, 0.1);
+  --grid-badge-text-bg: rgba(74, 76, 81, 0.08);
+  --grid-badge-text-fg: #4a4c51;
+  --grid-badge-num-bg: rgba(37, 85, 125, 0.095);
+  --grid-badge-num-fg: #25557d;
+  --grid-badge-date-bg: rgba(107, 78, 113, 0.095);
   --grid-badge-date-fg: #6b4e71;
-  --grid-badge-bool-bg: rgba(154, 96, 22, 0.1);
+  --grid-badge-bool-bg: rgba(154, 96, 22, 0.095);
   --grid-badge-bool-fg: #9a6016;
-}
-
-:root[data-theme="dark"] {
-  --grid-num-fg: #7ab3e0;
-  --grid-num-soft: rgba(122, 179, 224, 0.14);
-
-  --grid-accent-ink: #7ce0c6;
-  --grid-danger-ink-on: #18191b;
-
-  /* Canvas Grid Tokens Dark */
-  --grid-bg: #0f1012;
-  --grid-zebra: #131417;
-  --grid-header-bg: #141518;
-  --grid-header-hover: #1d1f24;
-  --grid-header-active-bg: rgba(69, 196, 165, 0.13);
-  --grid-line: #1f2126;
-  --grid-line-v: rgba(166, 168, 173, 0.08);
-  --grid-header-line: #282b31;
-  --grid-header-rule: #5a5e68;
-  --grid-text: #ecece8;
-  --grid-muted: #72757c;
-  --grid-null-text: #50535b;
-  --grid-selection-fill: rgba(69, 196, 165, 0.14);
-  --grid-selection-border: #45c4a5;
-  --grid-delta-dot: #f2993a;
-  --grid-row-hover: rgba(236, 236, 232, 0.028);
-
-  /* 表头内敛等宽印刷小标 */
-  --grid-badge-text-bg: rgba(166, 168, 173, 0.11);
-  --grid-badge-text-fg: #a6a8ad;
-  --grid-badge-num-bg: rgba(122, 179, 224, 0.14);
-  --grid-badge-num-fg: #7ab3e0;
-  --grid-badge-date-bg: rgba(201, 164, 207, 0.13);
-  --grid-badge-date-fg: #c9a4cf;
-  --grid-badge-bool-bg: rgba(229, 169, 86, 0.13);
-  --grid-badge-bool-fg: #e5a956;
 }
 
 /* 品牌松石绿文本选区高亮 */
 ::selection {
-  background-color: rgba(31, 138, 112, 0.18);
-  color: var(--swiss-ink);
-}
-
-:root[data-theme="dark"] ::selection {
-  background-color: rgba(69, 196, 165, 0.24);
+  background-color: rgba(27, 122, 99, 0.16);
   color: var(--swiss-ink);
 }
 

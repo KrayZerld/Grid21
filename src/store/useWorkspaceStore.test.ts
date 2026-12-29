@@ -841,9 +841,26 @@ describe("useWorkspaceStore", () => {
   it("serializes rapid row height writes and continues after a failed write", async () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, setTimeout: vi.fn() });
     let failFirst!: (err: Error) => void;
+    const baseCfg = {
+      windowGeometry: null,
+      rowHeight: 30 as const,
+      showNullBadge: true,
+      joinCastKeysAsText: false,
+      mergeIncludeSourceColumn: false,
+      dedupKeepStrategy: "first" as const,
+      dedupExportDuplicates: false,
+      exportFormat: "csv" as const,
+      exportCsvDelimiter: ",",
+      exportCsvEncoding: "utf8-bom" as const,
+      exportCsvQuoteAll: false,
+      exportCsvNullRepr: "",
+      exportXlsxSplitMode: "files" as const,
+      exportXlsxChunkRows: 1_000_000,
+      exportParquetCompression: "snappy" as const,
+    };
     const write = vi.spyOn(api, "updateAppPreferences")
       .mockImplementationOnce(() => new Promise((_, reject) => { failFirst = reject; }))
-      .mockResolvedValue({ theme: "light", windowGeometry: null, rowHeight: 30, showNullBadge: true });
+      .mockResolvedValue(baseCfg);
     const store = useWorkspaceStore.getState();
     store.setRowHeight(36);
     store.setRowHeight(30);
@@ -860,21 +877,26 @@ describe("useWorkspaceStore", () => {
       __TAURI_INTERNALS__: {},
       setTimeout: vi.fn(),
     });
-    const getCfg = vi.spyOn(api, "getAppConfig").mockResolvedValue({
-      theme: "dark",
+    const loadedCfg = {
       windowGeometry: null,
-      rowHeight: 36,
+      rowHeight: 36 as const,
       showNullBadge: false,
-    });
-    const setTheme = vi.spyOn(api, "setTheme").mockResolvedValue({
-      theme: "light",
-      windowGeometry: null,
-      rowHeight: 36,
-      showNullBadge: false,
-    });
+      joinCastKeysAsText: true,
+      mergeIncludeSourceColumn: true,
+      dedupKeepStrategy: "last" as const,
+      dedupExportDuplicates: true,
+      exportFormat: "xlsx" as const,
+      exportCsvDelimiter: ",",
+      exportCsvEncoding: "utf8-bom" as const,
+      exportCsvQuoteAll: false,
+      exportCsvNullRepr: "",
+      exportXlsxSplitMode: "sheets" as const,
+      exportXlsxChunkRows: 500_000,
+      exportParquetCompression: "zstd" as const,
+    };
+    const getCfg = vi.spyOn(api, "getAppConfig").mockResolvedValue(loadedCfg);
     const updatePrefs = vi.spyOn(api, "updateAppPreferences").mockResolvedValue({
-      theme: "light",
-      windowGeometry: null,
+      ...loadedCfg,
       rowHeight: 30,
       showNullBadge: true,
     });
@@ -885,19 +907,21 @@ describe("useWorkspaceStore", () => {
     await store.bootstrapConfig();
     expect(getCfg).toHaveBeenCalledTimes(1);
     expect(useWorkspaceStore.getState()).toMatchObject({
-      themeMode: "dark",
       rowHeight: 36,
       showNullBadge: false,
+      joinCastKeysAsText: true,
+      mergeIncludeSourceColumn: true,
+      dedupKeepStrategy: "last",
+      dedupExportDuplicates: true,
+      exportFormat: "xlsx",
     });
 
     store.toggleSettings();
     expect(useWorkspaceStore.getState().settingsOpen).toBe(true);
 
-    store.setThemeMode("light");
     store.setRowHeight(30);
     store.setShowNullBadge(true);
     await vi.waitFor(() => expect(updatePrefs).toHaveBeenCalledTimes(2));
-    expect(setTheme).toHaveBeenCalledWith("light");
     expect(updatePrefs).toHaveBeenCalledWith({ rowHeight: 30 });
     expect(updatePrefs).toHaveBeenCalledWith({ showNullBadge: true });
 

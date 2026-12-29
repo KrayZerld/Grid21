@@ -5,7 +5,7 @@ use crate::domain::core::{
     workspace::{TempTableGuard, WorkspaceInner, WorkspaceManager},
 };
 
-pub const MAX_MATERIALIZED_ROWS: u64 = 5_000_000;
+pub const MAX_MATERIALIZED_ROWS: u64 = 50_000_000;
 pub fn probe_sql(select: &str) -> String {
     format!(
         "SELECT * FROM ({select}) AS probe LIMIT {}",
@@ -104,8 +104,8 @@ mod tests {
     use super::*;
     #[test]
     fn probe_boundary() {
-        assert!(probe_sql("SELECT 1").ends_with("LIMIT 5000001"));
-        check_row_limit(5_000_000).unwrap();
-        assert!(check_row_limit(5_000_001).is_err());
+        assert!(probe_sql("SELECT 1").ends_with("LIMIT 50000001"));
+        check_row_limit(50_000_000).unwrap();
+        assert!(check_row_limit(50_000_001).is_err());
     }
 }

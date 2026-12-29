@@ -11,19 +11,18 @@ import {
   getOverlayCount,
   isTauriRuntime,
   subscribeOverlayEmpty,
-  useThemeSync,
 } from "./shell";
 import { pasteClipboard } from "./features/grid/cellEditing";
 import { CanvasGrid } from "./features/grid/CanvasGrid";
 import { ActiveViewBar } from "./features/workspace/ActiveViewBar";
-import { BottomBar } from "./features/workspace/BottomBar";
 import { EmptyWorkbenchStage } from "./features/workspace/EmptyWorkbenchStage";
 import { FormulaPreviewBar } from "./features/workspace/FormulaPreviewBar";
 import { SettingsPage } from "./features/workspace/SettingsPage";
 import { TopToolbar } from "./features/workspace/TopToolbar";
 import { useCommandItems } from "./features/workspace/useCommandItems";
 import { WorkspaceSidebar } from "./features/workspace/WorkspaceSidebar";
-import { ConcatColumnsModal } from "./features/modals/ConcatColumnsModal";
+import { ColumnActionsModal } from "./features/modals/ColumnActionsModal";
+import { ColumnSplitConcatModal } from "./features/modals/ColumnSplitConcatModal";
 import { ConfirmHeavyOpModal } from "./features/modals/ConfirmHeavyOpModal";
 import { DedupModal } from "./features/modals/DedupModal";
 import { ExportModal } from "./features/modals/ExportModal";
@@ -32,8 +31,6 @@ import { GotoCoordModal } from "./features/modals/GotoCoordModal";
 import { GroupByModal } from "./features/modals/GroupByModal";
 import { MergeSheetsModal } from "./features/modals/MergeSheetsModal";
 import { ReloadImportModal } from "./features/modals/ReloadImportModal";
-import { SheetDiffModal } from "./features/modals/SheetDiffModal";
-import { SplitColumnModal } from "./features/modals/SplitColumnModal";
 import { VlookupModal } from "./features/modals/VlookupModal";
 import { SqlConsoleDrawer } from "./features/sql/SqlConsoleDrawer";
 import { dirtySheetsForExport, openFirstDirtyExport, useWorkspaceStore } from "./store/useWorkspaceStore";
@@ -47,7 +44,7 @@ const ProgressBanner: React.FC = () => {
   const pct =
     progress.percent !== null ? Math.max(0, Math.min(100, progress.percent)) : 60;
   return (
-    <div className="swiss-popover absolute bottom-3 left-1/2 -translate-x-1/2 z-40 w-96 rounded-[5px] px-3.5 py-2.5 space-y-1.5">
+    <div className="swiss-popover absolute bottom-3 left-1/2 -translate-x-1/2 z-40 w-96 rounded-[4px] px-3.5 py-2.5 space-y-1.5">
       <div className="flex items-center justify-between text-xs">
         <span className="font-medium truncate">{progress.detail}</span>
         {progress.percent !== null && (
@@ -84,7 +81,6 @@ export const App: React.FC = () => {
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const aboutOpen = useWorkspaceStore((s) => s.aboutOpen);
   const setAboutOpen = useWorkspaceStore((s) => s.setAboutOpen);
-  const themeMode = useWorkspaceStore((s) => s.themeMode);
   const commandPaletteOpen = useWorkspaceStore((s) => s.commandPaletteOpen);
   const bootstrapConfig = useWorkspaceStore((s) => s.bootstrapConfig);
   const setSheets = useWorkspaceStore((s) => s.setSheets);
@@ -92,12 +88,9 @@ export const App: React.FC = () => {
   const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
-  const setResolvedTheme = useWorkspaceStore((s) => s.setResolvedTheme);
   const handleProgressEvent = useWorkspaceStore((s) => s.handleProgressEvent);
   const pushToast = useWorkspaceStore((s) => s.pushToast);
   const commandItems = useCommandItems();
-
-  useThemeSync(themeMode, setResolvedTheme);
 
   useEffect(() => {
     void bootstrapConfig();
@@ -457,8 +450,6 @@ export const App: React.FC = () => {
         <WorkspaceSidebar />
       </div>
 
-      <BottomBar />
-
       {/* 全局命令面板 */}
       <CommandPalette
         open={commandPaletteOpen}
@@ -475,10 +466,9 @@ export const App: React.FC = () => {
       {activeModal === "reload" && <ReloadImportModal key={modalInstance} />}
       {activeModal === "findReplace" && <FindReplaceModal key={modalInstance} />}
       {activeModal === "gotoCoord" && <GotoCoordModal key={modalInstance} />}
-      {activeModal === "splitColumn" && <SplitColumnModal key={modalInstance} />}
-      {activeModal === "concatColumns" && <ConcatColumnsModal key={modalInstance} />}
+      {activeModal === "columnSplitConcat" && <ColumnSplitConcatModal key={modalInstance} />}
+      {activeModal === "columnActions" && <ColumnActionsModal key={modalInstance} />}
       {activeModal === "groupBy" && <GroupByModal key={modalInstance} />}
-      {activeModal === "sheetDiff" && <SheetDiffModal key={modalInstance} />}
       <ModalShell
         open={activeModal === "closeConfirm"}
         onClose={() => setActiveModal(null)}
@@ -486,15 +476,9 @@ export const App: React.FC = () => {
         maxWidthClassName="max-w-md"
       >
         <div className="max-h-[calc(100vh-5rem)] overflow-y-auto p-5 space-y-4 text-[13px]">
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <h3 className="text-[15px] font-semibold">存在未导出的临时数据变更</h3>
-            <p
-              className="text-[13px] leading-relaxed"
-              style={{ color: "var(--swiss-ink-secondary)" }}
-            >
-              Grid21 为纯会话式清洗工作台，退出后将自动清理临时工作库。确认放弃未导出的变更并退出吗？
-            </p>
-            <ul className="max-h-36 overflow-auto text-xs">
+            <ul className="max-h-36 overflow-auto text-xs space-y-0.5 text-[var(--swiss-ink-secondary)]">
               {dirtySheets.map((sheet, index) => (
                 <li key={sheet.sheetId} className="break-all">
                   「{sheet.alias}」{index === 0 && dirtySheets.length > 1 && "（优先导出）"}
@@ -507,7 +491,7 @@ export const App: React.FC = () => {
               onClick={() => setActiveModal(null)}
               className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer"
             >
-              返回编辑
+              取消
             </button>
             <button
               disabled={!dirtySheets.length}
@@ -524,7 +508,7 @@ export const App: React.FC = () => {
                 color: "var(--grid-danger-ink-on)",
               }}
             >
-              确认退出
+              确认
             </button>
           </div>
         </div>
@@ -532,7 +516,7 @@ export const App: React.FC = () => {
 
       <ConfirmHeavyOpModal />
 
-      <ToastViewport bottomClassName="bottom-10" />
+      <ToastViewport bottomClassName="bottom-4" />
       <TooltipLayer />
     </div>
   );

@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowDown, ArrowUp, Filter, RefreshCw, X } from "lucide-react";
+import { ArrowDown, ArrowUp, FileOutput, Filter, FilterX, RefreshCw, X } from "lucide-react";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import {
   clearSheetView,
@@ -9,6 +9,7 @@ import {
   removeFilterAt,
   toggleColumnSortDirection,
 } from "./viewActions";
+import { extractActiveViewAction } from "./workspaceActions";
 
 export const ActiveViewBar: React.FC = () => {
   const sheets = useWorkspaceStore((s) => s.sheets);
@@ -36,7 +37,7 @@ export const ActiveViewBar: React.FC = () => {
       {/* 命中行数 */}
       <div
         className={`shrink-0 font-mono tabular-nums text-[11px] flex items-center gap-1.5 pr-2 border-r border-[var(--swiss-rule)] ${
-          zeroMatch ? "text-amber-600 dark:text-amber-400 font-medium" : "text-[var(--swiss-ink-muted)]"
+          zeroMatch ? "text-amber-600 font-medium" : "text-[var(--swiss-ink-muted)]"
         }`}
         data-tooltip="当前视图命中行数 / 物理总行数"
       >
@@ -114,7 +115,7 @@ export const ActiveViewBar: React.FC = () => {
         })}
       </div>
 
-      {/* 右侧动作：编辑后重新应用 / 清空视图 */}
+      {/* 右侧动作：重新应用 / 提取 / 清除 */}
       <div className="shrink-0 flex items-center gap-1.5 pl-2 border-l border-[var(--swiss-rule)]">
         {stale && (
           <button
@@ -131,12 +132,22 @@ export const ActiveViewBar: React.FC = () => {
         <button
           type="button"
           disabled={busy}
-          onClick={() => void clearSheetView(sheet.sheetId)}
-          data-tooltip="清除全部排序与筛选"
-          className="inline-flex items-center gap-1 h-[22px] px-1.5 rounded-[3px] text-[11px] text-[var(--swiss-ink-secondary)] hover:text-[var(--swiss-ink)] hover:bg-[var(--swiss-active)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          onClick={() => void extractActiveViewAction(sheet.sheetId)}
+          data-tooltip="提取筛选结果为新表"
+          className="inline-flex items-center gap-1 h-[22px] px-2 rounded-[3px] text-[11px] font-medium text-[var(--grid-accent-ink)] bg-[var(--swiss-accent-soft)] hover:bg-[color-mix(in_srgb,var(--swiss-accent)_16%,transparent)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          <X className="w-3 h-3" />
-          <span>清空视图</span>
+          <FileOutput className="w-3 h-3" />
+          <span>提取</span>
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void clearSheetView(sheet.sheetId)}
+          data-tooltip="清除当前排序与筛选"
+          className="inline-flex items-center gap-1 h-[22px] px-2 rounded-[3px] text-[11px] font-medium text-[var(--swiss-danger-ink)] bg-[var(--swiss-danger-soft)] hover:bg-[color-mix(in_srgb,var(--swiss-danger)_18%,transparent)] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <FilterX className="w-3 h-3" />
+          <span>清除</span>
         </button>
       </div>
     </div>

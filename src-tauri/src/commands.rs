@@ -1,10 +1,7 @@
 use crate::domain::core::operation::{OperationGuard, OperationRegistry};
+use crate::domain::core::session::SessionContext;
 use crate::domain::core::types::{GroupByRequest, GroupByResult};
-use crate::domain::ops::{
-    aggregate,
-    sheet_diff::{self, SheetDiffRequest, SheetDiffResult},
-    transform,
-};
+use crate::domain::ops::{aggregate, transform};
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
@@ -32,7 +29,7 @@ use crate::domain::ops::{
     view,
 };
 
-use crate::shell::config::{AppConfig, ConfigStore};
+use crate::shell::config::{AppConfig, AppPreferencesPatch, ConfigStore};
 use crate::shell::error::{AppError, AppResult};
 use crate::shell::open_files::PendingOpenFiles;
 use crate::shell::update_check::{
@@ -43,32 +40,47 @@ pub struct AppState {
     pub config: Arc<ConfigStore>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppPathsInfo {
+    pub config_path: String,
+    pub cache_dir: String,
+}
+
 #[tauri::command]
 pub fn get_app_config(state: State<'_, AppState>) -> AppResult<AppConfig> {
     Ok(state.config.get())
 }
 
 #[tauri::command]
-pub async fn set_theme(theme: String, state: State<'_, AppState>) -> AppResult<AppConfig> {
-    let theme = theme.parse()?;
+pub async fn update_app_preferences(
+    patch: AppPreferencesPatch,
+    state: State<'_, AppState>,
+) -> AppResult<AppConfig> {
     let config = Arc::clone(&state.config);
-    tauri::async_runtime::spawn_blocking(move || config.update(|cfg| cfg.theme = theme))
+    tauri::async_runtime::spawn_blocking(move || config.update_preferences(patch))
         .await
         .map_err(|err| AppError::Internal(format!("配置写入任务失败: {err}")))?
 }
 
 #[tauri::command]
-pub async fn update_app_preferences(
-    row_height: Option<u32>,
-    show_null_badge: Option<bool>,
-    state: State<'_, AppState>,
-) -> AppResult<AppConfig> {
-    let config = Arc::clone(&state.config);
-    tauri::async_runtime::spawn_blocking(move || {
-        config.update_preferences(row_height, show_null_badge)
+pub fn get_app_paths(state: State<'_, AppState>) -> AppResult<AppPathsInfo> {
+    Ok(AppPathsInfo {
+        config_path: state.config.path().to_string_lossy().into_owned(),
+        cache_dir: SessionContext::sessions_root()
+            .to_string_lossy()
+            .into_owned(),
+    })
+}
+
+#[tauri::command]
+pub async fn cleanup_orphan_cache() -> AppResult<usize> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let root = SessionContext::sessions_root();
+        SessionContext::cleanup_orphan_sessions(&root)
     })
     .await
-    .map_err(|err| AppError::Internal(format!("配置写入任务失败: {err}")))?
+    .map_err(|err| AppError::Internal(format!("清理缓存任务失败: {err}")))
 }
 
 #[tauri::command]
@@ -87,30 +99,6 @@ pub type SharedWorkspace = Arc<WorkspaceManager>;
 #[tauri::command]
 pub fn cancel_operation(registry: State<'_, OperationRegistry>, operation_id: String) -> bool {
     registry.cancel(&operation_id)
-}
-
-#[tauri::command]
-pub async fn run_sheet_diff(
-    app: AppHandle,
-    ws: State<'_, SharedWorkspace>,
-    ops: State<'_, OperationRegistry>,
-    request: SheetDiffRequest,
-) -> GridResult<SheetDiffResult> {
-    let guard = ops.register(request.operation_id.clone())?;
-    let task_id = guard.id().to_owned();
-    let worker = app.clone();
-    let ws = Arc::clone(&ws);
-    let result = run_blocking(move || {
-        sheet_diff::run_sheet_diff(&ws, &guard, request, &|stage, pct, detail| {
-            emit_progress(&worker, guard.id(), stage, Some(pct), detail, false)
-        })
-    })
-    .await;
-    match &result {
-        Ok(_) => emit_progress(&app, &task_id, "done", Some(100.0), "对账完成", true),
-        Err(_) => emit_progress(&app, &task_id, "error", None, "对账未完成", true),
-    }
-    result
 }
 
 #[tauri::command]

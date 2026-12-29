@@ -30,15 +30,9 @@ import {
   popOverlay,
   pushOverlay,
   resetOverlayStackForTest,
+  subscribeOverlayEmpty,
 } from "../overlayStack";
 import { TauriCommandError, formatError } from "../tauriRuntime";
-import {
-  formatThemeLabel,
-  nextThemeMode,
-  readCachedThemeMode,
-  resolveTheme,
-  writeCachedThemeMode,
-} from "../useTheme";
 import { useToastStore } from "../useToastStore";
 
 describe("shell/tauriRuntime formatError", () => {
@@ -83,70 +77,6 @@ describe("shell/tauriRuntime formatError", () => {
       code: "INTERNAL_ERROR",
       message: "保存主题设置失败",
     });
-  });
-});
-
-describe("shell/useTheme resolveTheme & cycle", () => {
-  it("forces dark when surfacePreset is darkroom", () => {
-    expect(resolveTheme("light", "darkroom")).toBe("dark");
-    expect(resolveTheme("system", "darkroom")).toBe("dark");
-  });
-
-  it("respects explicit light/dark in dual preset", () => {
-    expect(resolveTheme("light", "dual")).toBe("light");
-    expect(resolveTheme("dark", "dual")).toBe("dark");
-  });
-
-  it("cycles system -> light -> dark -> system", () => {
-    expect(nextThemeMode("system")).toBe("light");
-    expect(nextThemeMode("light")).toBe("dark");
-    expect(nextThemeMode("dark")).toBe("system");
-  });
-
-  it("formats readable Chinese theme labels", () => {
-    expect(formatThemeLabel("system", "dark")).toBe("跟随系统（深色）");
-    expect(formatThemeLabel("system", "light")).toBe("跟随系统（浅色）");
-    expect(formatThemeLabel("light", "light")).toBe("浅色模式");
-    expect(formatThemeLabel("dark", "dark")).toBe("深色模式");
-  });
-
-  it("reads and writes cached theme mode safely", () => {
-    const backing = new Map<string, string>();
-    const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-    Object.defineProperty(globalThis, "localStorage", {
-      configurable: true,
-      value: {
-        getItem: (key: string) => backing.get(key) ?? null,
-        setItem: (key: string, value: string) => {
-          backing.set(key, value);
-        },
-        removeItem: (key: string) => {
-          backing.delete(key);
-        },
-        clear: () => {
-          backing.clear();
-        },
-      },
-    });
-    try {
-      expect(readCachedThemeMode()).toBe("system");
-      writeCachedThemeMode("dark");
-      expect(readCachedThemeMode()).toBe("dark");
-      writeCachedThemeMode("light");
-      expect(readCachedThemeMode()).toBe("light");
-
-      // Invalid values fall back safely to "system".
-      for (const key of backing.keys()) {
-        backing.set(key, "invalid-mode");
-      }
-      expect(readCachedThemeMode()).toBe("system");
-    } finally {
-      if (prevDescriptor) {
-        Object.defineProperty(globalThis, "localStorage", prevDescriptor);
-      } else {
-        delete (globalThis as { localStorage?: unknown }).localStorage;
-      }
-    }
   });
 });
 
@@ -391,6 +321,35 @@ describe("shell/overlayStack", () => {
       popOverlay(modalAId, modalA as unknown as HTMLElement);
       await Promise.resolve();
       expect(outsideInput.focusCount).toBe(1);
+    });
+  });
+
+  it("notifies subscribeOverlayEmpty listeners only when the last overlay closes", async () => {
+    await withFakeDom(async () => {
+      let emptyCount = 0;
+      const unsubscribe = subscribeOverlayEmpty(() => {
+        emptyCount += 1;
+      });
+
+      const firstId = Symbol("first");
+      const secondId = Symbol("second");
+      pushOverlay(firstId);
+      pushOverlay(secondId);
+
+      popOverlay(secondId);
+      await Promise.resolve();
+      expect(emptyCount).toBe(0);
+
+      popOverlay(firstId);
+      await Promise.resolve();
+      expect(emptyCount).toBe(1);
+
+      unsubscribe();
+      const thirdId = Symbol("third");
+      pushOverlay(thirdId);
+      popOverlay(thirdId);
+      await Promise.resolve();
+      expect(emptyCount).toBe(1);
     });
   });
 });

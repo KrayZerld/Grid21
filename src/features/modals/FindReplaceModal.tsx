@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../../api/tauri";
-import { ModalShell, SwissSelect } from "../../shell";
+import { ModalShell, SwissSelect, SwissSwitch } from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError, type FindMatch } from "../../types/grid";
 
@@ -204,62 +204,85 @@ export const FindReplaceModal: React.FC = () => {
       eyebrow="FIND & REPLACE"
       maxWidthClassName="max-w-xl"
     >
-      <div className="max-h-[calc(100vh-5rem)] overflow-y-auto p-4 space-y-3 text-[12.5px]">
-        <h2 className="font-medium">查找与替换</h2>
-        <div className="space-y-2">
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter") void handleFind();
-            }}
-            placeholder="查找内容"
-            className="swiss-field w-full h-8 rounded-[3px] px-2.5 text-[12.5px]"
-          />
-          <input
-            value={replaceText}
-            onChange={(e) => setReplaceText(e.target.value)}
-            placeholder={
-              isAllSheets
-                ? "选择具体表后可执行全部替换"
-                : "替换为（仅作用于文本列）"
-            }
-            disabled={isAllSheets}
-            className="swiss-field w-full h-8 rounded-[3px] px-2.5 text-[12.5px] disabled:opacity-50"
-          />
+      <div className="flex flex-col max-h-[calc(100vh-5rem)]">
+        <div className="px-5 py-4 divide-y divide-[var(--swiss-rule)] overflow-y-auto text-[12.5px]">
+          <section className="pb-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+              <span>01 · QUERY</span>
+              <span className="tracking-[0.12em] tabular-nums">
+                {matches.length > 0 ? `${cursor + 1} / ${matches.length} MATCHES` : "TEXT SEARCH"}
+              </span>
+            </div>
 
-          <div className="flex items-center gap-2.5 min-w-0">
-            <SwissSelect
-              ariaLabel="选择查找范围表"
-              value={resolvedScopeId}
-              onChange={setScopeSheetId}
-              options={[
-                { value: ALL_SHEETS_VALUE, label: `所有表 (${sheets.length})` },
-                ...sheets.map((s) => ({ value: s.sheetId, label: s.alias })),
-              ]}
-              disabled={busy}
-              className="flex-1 min-w-0"
-            />
-            <label className="inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap text-xs">
+            <div className="space-y-2">
               <input
-                type="checkbox"
-                checked={caseSensitive}
-                onChange={(e) => setCaseSensitive(e.target.checked)}
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter") void handleFind();
+                }}
+                placeholder="查找内容"
+                className="swiss-field w-full h-8 rounded-[3px] px-2.5 text-[12.5px]"
               />
-              <span>区分大小写</span>
-            </label>
-          </div>
+              <input
+                value={replaceText}
+                onChange={(e) => setReplaceText(e.target.value)}
+                placeholder={
+                  isAllSheets
+                    ? "选择具体表后可执行全部替换"
+                    : "替换为（仅作用于文本列）"
+                }
+                disabled={isAllSheets}
+                className="swiss-field w-full h-8 rounded-[3px] px-2.5 text-[12.5px] disabled:opacity-50"
+              />
+            </div>
+          </section>
+
+          <section className="pt-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+              <span>02 · SCOPE</span>
+              <span className="tracking-[0.12em]">
+                {caseSensitive ? "CASE SENSITIVE" : "CASE INSENSITIVE"}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3 min-w-0">
+              <SwissSelect
+                ariaLabel="选择查找范围表"
+                size="sm"
+                value={resolvedScopeId}
+                onChange={setScopeSheetId}
+                options={[
+                  { value: ALL_SHEETS_VALUE, label: `所有表 (${sheets.length})` },
+                  ...sheets.map((s) => ({ value: s.sheetId, label: s.alias })),
+                ]}
+                disabled={busy}
+                className="flex-1 min-w-0"
+              />
+              <div className="shrink-0 flex items-center gap-2">
+                <span className="text-xs text-[var(--swiss-ink-secondary)]">区分大小写</span>
+                <SwissSwitch
+                  checked={caseSensitive}
+                  onToggle={() => setCaseSensitive((v) => !v)}
+                  ariaLabel="区分大小写"
+                />
+              </div>
+            </div>
+          </section>
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-1">
+        <div
+          className="px-5 py-3 border-t flex items-center justify-between gap-2"
+          style={{ borderColor: "var(--swiss-rule)" }}
+        >
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={handleFind}
               disabled={busy || !query}
-              className="swiss-btn-primary px-3.5 h-8 rounded-[3px] text-xs font-medium cursor-pointer disabled:opacity-40 shrink-0"
+              className="swiss-btn-primary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer disabled:opacity-40 shrink-0"
             >
               查找
             </button>
@@ -305,7 +328,7 @@ export const FindReplaceModal: React.FC = () => {
             data-tooltip={
               isAllSheets ? "请先选择具体表再执行全部替换" : undefined
             }
-            className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-xs font-medium cursor-pointer disabled:opacity-40 shrink-0"
+            className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer disabled:opacity-40 shrink-0"
           >
             全部替换
           </button>

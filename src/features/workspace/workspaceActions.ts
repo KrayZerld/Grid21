@@ -143,7 +143,7 @@ export async function extractActiveViewAction(sheetId: string): Promise<void> {
 
 export function guardHeavyModalAction(
   activeSheet: SheetMeta | null,
-  modal: "vlookup" | "dedup" | "concatColumns"
+  modal: "vlookup" | "dedup" | "columnSplitConcat"
 ): void {
   if (!activeSheet) return;
   const { setActiveModal, setHeavyOpPrompt, upsertSheet } = useWorkspaceStore.getState();
@@ -152,7 +152,7 @@ export function guardHeavyModalAction(
       ? "多表关联 (VLOOKUP/JOIN)"
       : modal === "dedup"
         ? "批量去重"
-        : "多列拼接";
+        : "拆分 / 合并列";
   if (activeSheet.hasActiveView) {
     setHeavyOpPrompt({
       title: "当前处于筛选/排序视图",

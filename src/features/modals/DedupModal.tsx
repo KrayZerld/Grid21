@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { api } from "../../api/tauri";
-import { ModalShell, SwissSelect } from "../../shell";
+import { ModalShell } from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError } from "../../types/grid";
 import { ModalFieldPicker } from "./ModalFieldPicker";
+import { ModalOutputSection } from "./ModalOutputSection";
 
 export const DedupModal: React.FC = () => {
   const sheet = useWorkspaceStore((s) =>
@@ -14,13 +15,16 @@ export const DedupModal: React.FC = () => {
   const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
   const pushToast = useWorkspaceStore((s) => s.pushToast);
 
+  // 保留策略与输出删除行统一从持久化设置读取
+  const keepStrategy = useWorkspaceStore((s) => s.dedupKeepStrategy);
+  const exportDuplicatesSheet = useWorkspaceStore((s) => s.dedupExportDuplicates);
+
   const [selectedCols, setSelectedCols] = useState<string[]>(() =>
     sheet?.columns[0] ? [sheet.columns[0].colId] : []
   );
   const [colSearch, setColSearch] = useState("");
-  const [keepStrategy, setKeepStrategy] = useState<"first" | "last">("first");
   const [outputMode, setOutputMode] = useState<"new_sheet" | "replace_current">("new_sheet");
-  const [exportDuplicatesSheet, setExportDuplicatesSheet] = useState(false);
+  const [outputName, setOutputName] = useState("");
   const [busy, setBusy] = useState(false);
 
   const fieldItems = useMemo(
@@ -56,6 +60,7 @@ export const DedupModal: React.FC = () => {
         keepStrategy,
         outputMode,
         exportDuplicatesSheet,
+        outputSheetName: outputMode === "new_sheet" ? outputName.trim() || null : null,
       });
       if (res.duplicatesSheet) {
         upsertSheet(res.duplicatesSheet, false);
@@ -81,68 +86,55 @@ export const DedupModal: React.FC = () => {
       onClose={() => {
         if (!busy) setActiveModal(null);
       }}
-      eyebrow="DEDUPLICATE"
+      eyebrow={`DEDUPLICATE · ${sheet.alias}`}
       maxWidthClassName="max-w-2xl"
     >
       <div className="flex flex-col max-h-[calc(100vh-5rem)]">
-        <div className="p-5 space-y-4 overflow-y-auto text-[13px]">
-          <p className="truncate font-medium">表 · {sheet.alias}</p>
-          <ModalFieldPicker
-            label="判定字段"
-            items={fieldItems}
-            selectedIds={selectedSet}
-            search={colSearch}
-            onSearchChange={setColSearch}
-            onToggle={toggleCol}
-            onSelectAll={() => {
-              setSelectedCols(sheet.columns.map((c) => c.colId));
-            }}
-            onClearAll={() => {
-              setSelectedCols([]);
-            }}
-            disabled={busy}
-          />
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <div className="font-medium opacity-85">保留策略</div>
-              <SwissSelect
-                ariaLabel="保留策略"
-                value={keepStrategy}
-                onChange={setKeepStrategy}
-                options={[
-                  { value: "first" as const, label: "保留首行" },
-                  { value: "last" as const, label: "保留末行" },
-                ]}
-                disabled={busy}
-                className="w-full"
-              />
+        <div className="px-5 py-4 divide-y divide-[var(--swiss-rule)] overflow-y-auto text-[12.5px]">
+          <section className="pb-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+              <span>01 · DEDUP KEYS</span>
+              <span className="tracking-[0.12em] tabular-nums">
+                {selectedCols.length} / {sheet.columns.length}
+              </span>
             </div>
 
-            <div className="space-y-1.5">
-              <div className="font-medium opacity-85">输出方式</div>
-              <SwissSelect
-                ariaLabel="输出方式"
-                value={outputMode}
-                onChange={setOutputMode}
-                options={[
-                  { value: "new_sheet" as const, label: "生成新建表" },
-                  { value: "replace_current" as const, label: "覆盖当前表" },
-                ]}
-                disabled={busy}
-                className="w-full"
-              />
-            </div>
-          </div>
-
-          <label className="inline-flex items-center gap-2 cursor-pointer text-xs">
-            <input
-              type="checkbox"
-              checked={exportDuplicatesSheet}
-              onChange={(e) => setExportDuplicatesSheet(e.target.checked)}
+            <ModalFieldPicker
+              label="判定字段"
+              items={fieldItems}
+              selectedIds={selectedSet}
+              search={colSearch}
+              onSearchChange={setColSearch}
+              onToggle={toggleCol}
+              onSelectAll={() => setSelectedCols(sheet.columns.map((c) => c.colId))}
+              onClearAll={() => setSelectedCols([])}
+              disabled={busy}
             />
-            <span>输出删除行</span>
-          </label>
+          </section>
+
+          <section className="pt-4 space-y-2">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+              <span>02 · OUTPUT</span>
+              <span className="tracking-[0.12em]">
+                KEEP {keepStrategy.toUpperCase()}
+                {exportDuplicatesSheet ? " · +DUPLICATES" : ""}
+              </span>
+            </div>
+
+            <ModalOutputSection
+              mode={outputMode}
+              modeOptions={[
+                { value: "new_sheet", label: "输出为新表" },
+                { value: "replace_current", label: "覆盖当前表" },
+              ]}
+              onModeChange={setOutputMode}
+              showNewSheetName={outputMode === "new_sheet"}
+              outputName={outputName}
+              onOutputNameChange={setOutputName}
+              outputNamePlaceholder={`${sheet.alias}_dedup`}
+              disabled={busy}
+            />
+          </section>
         </div>
 
         <div
@@ -150,6 +142,7 @@ export const DedupModal: React.FC = () => {
           style={{ borderColor: "var(--swiss-rule)" }}
         >
           <button
+            type="button"
             disabled={busy}
             onClick={() => setActiveModal(null)}
             className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer"
@@ -157,7 +150,8 @@ export const DedupModal: React.FC = () => {
             取消
           </button>
           <button
-            onClick={handleRun}
+            type="button"
+            onClick={() => void handleRun()}
             disabled={busy || selectedCols.length === 0}
             className="swiss-btn-primary px-4 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
           >

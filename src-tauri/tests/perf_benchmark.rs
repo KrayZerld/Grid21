@@ -155,6 +155,7 @@ fn benchmark_5m_rows_viewport_autofill_and_dedup() {
             keep_strategy: "first".into(),
             output_mode: "new_sheet".into(),
             export_duplicates_sheet: false,
+            output_sheet_name: None,
         },
     )
     .unwrap();

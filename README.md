@@ -17,16 +17,16 @@
 
 * **行列双维度虚拟切片 60fps 滚动**：采用「轻前端画布 + 重后端行列视口切片」架构，前端仅缓存当前可见区及预取缓冲，500 万行与数百列宽表滚动流畅、低内存占用。
 * **桌面单实例与命令行文件接力**：再次启动 Grid21 时自动还原并聚焦已有主窗口，并将冷启动或二次启动传入的合法数据文件路径安全排队导入，存在业务弹窗时自动暂缓直至关闭后导入。
-* **亮暗双主题与独立设置页**：默认跟随系统，顶栏支持三态主题循环切换，内置独立设置页管理主题、紧凑 (`30px`) / 舒适 (`36px`) 行高与空值 `NULL` 徽章，这三项偏好与窗口几何统一原子持久化至本地 `config.json`。
-* **表切换与置顶**：右侧大纲栏（`Ctrl+B`）顶部默认展示最新打开的 3 张表，支持多表置顶插至顶部首行；下方字段结构树合并展示全部表并默认折叠，亦可通过底栏或命令面板（`Ctrl+K`）快速检索切表。切表后选区回到 A1。
+* **纯净瑞士纸白浅色主题与编辑部设置页**：专注精修中性纸白浅色画布（纯白数据画布 `#FFFFFF` 与浅暖灰工具栏 `#F5F5F2` 分层），独立设置页采用宽幅双栏编辑部版式管理行高密度、NULL 徽章、关联文本兼容、合并来源表名、去重策略/删除行与默认导出格式及参数，统一原子持久化至本地 `config.json`，并内置配置文件与会话缓存路径列表（点击复制与清理孤儿缓存）。
+* **公式栏统计整合与右侧大纲栏**：移除底栏，将选区 `COUNT` 与 `SUM` 整合至顶部公式栏右侧；右侧大纲栏（`Ctrl+B`）顶部 `TOPS` 展示置顶及最近 3 张表，下方 `SHEETS` 列表支持按表名、字段名与类型实时过滤，亦可通过命令面板（`Ctrl+K`）快速检索切表。切表后选区回到 A1。
 * **关闭表**时，若该表有修改，应用会提供取消、先去导出、放弃修改并关闭三个选项。导出后表仍保留，确认期间有新修改时会取消关闭。
 
 ### 3. 百万行级数据清洗与只读 SQL 工作台
 
-* **严格显式列类型转换、多列排序状态条与列数据剖析**：右键列头支持主/次多列排序、Top 值勾选筛选（纯只读增量合并，绝不静默刷盘）、条件筛选、列数据剖析（非空率、空值/空串计数、估算唯一值、数值 Min/Max/Avg/P50、文本长度与 Top-10 频次一键筛选）与列类型转换（`VARCHAR` / `BIGINT` / `DOUBLE` / `DATE` / `TIMESTAMP` / `BOOLEAN`，兼容 Excel 1900 日期序列号）；存在排序或筛选时网格顶部自动展示活动视图状态条，支持单项切换/移除与编辑后重新应用。
-* **多表关联（VLOOKUP / SQL JOIN）、纵向合并、无代码分组汇总与双表主键对账**：默认 `VLOOKUP` 严格去重防膨胀模式，同时支持 `LEFT` / `INNER` / `RIGHT` / `FULL OUTER JOIN`、复合多键与跨类型文本兼容比较；支持多表按公共列名交集 `UNION ALL` 纵向合并；内置无代码 **Group By 分组汇总**（7 种聚合、`SUM(BIGINT)` `HUGEINT` 溢出自动转文本精度保护、支持当前筛选视图）；内置**双表主键对账（Sheet Diff）**（同快照严格校验主键唯一性与非空、支持前导零保留与可配浮点容差、输出原生类型并排双列差异表与增删改统计摘要）。
-* **列级一键清洗变换与百万行批量去重/智能填充/列公式**：列头菜单内置「清洗」标签，支持文本去首尾空白（含全角空格/NBSP）、规范空白与控制符、大小写转换、向下填充（Forward Fill 保留头部空串）、空值批量填默认值、按字面分隔符拆分列（2~20 列）与多列拼接（2~20 列），零变化自动跳过保护撤销历史；支持多列去重、智能填充与 38+ 函数列级 AST 向量化公式引擎。
-* **Monaco 只读 SQL 工作台**：内置懒加载 Monaco Editor，提供 DuckDB 关键字/函数/表名/列名智能补全、悬停表结构提示、错误行波浪线定位与本地 SQL 收藏片段；后端词法级只读校验拦截写操作、多语句、外部文件表函数、表函数子查询隐式扫表、无参 `SHOW;` 及内部系统表访问；在独立克隆连接上运行，支持多查询中断与 **5,000,000 行** 物化防写爆上限。
+* **标准双栏列操作弹框与多列排序状态条**：右键或点击列头打开标准双栏列操作弹框，左侧集中提供升/降序（支持 `Shift` 追加多列排序）、重命名/插列/删列、6 种字段类型转换（默认脏数据转 `NULL` 并提供预检确认）、文本快捷清洗（规范控制符与空格、统一大写）、空值/顺序填充与列公式输入；右侧支持多行筛选条件与 5 行高度去重值筛选复选框；存在排序或筛选时网格顶部自动展示活动视图状态条，右侧直接提供「提取」与「清除」按钮。
+* **多表关联（VLOOKUP / SQL JOIN）、纵向合并、无代码分组汇总与拆合列**：默认 `VLOOKUP` 严格去重防膨胀模式，同时支持 `LEFT` / `INNER` / `RIGHT` / `FULL OUTER JOIN`、复合多键与持久化文本兼容比较；支持多表按公共列名交集 `UNION ALL` 纵向合并；内置无代码 **Group By 分组汇总**（7 种聚合、`SUM(BIGINT)` `HUGEINT` 溢出自动转文本精度保护、支持当前筛选视图）；顶栏新增「拆合」统一弹框，支持按字面分隔符拆分列（2~20 列）与多列合并（2~20 列）。
+* **百万行批量去重与列级向量化公式引擎**：支持多列去重（保留策略与输出删除行在设置页持久化配置）与 38+ 函数列级 AST 向量化公式引擎。
+* **Monaco 只读 SQL 工作台**：内置懒加载 Monaco Editor，提供 DuckDB 关键字/函数/表名/列名智能补全、悬停表结构提示、错误行波浪线定位与本地 SQL 收藏片段；后端词法级只读校验拦截写操作、多语句、外部文件表函数、表函数子查询隐式扫表、无参 `SHOW;` 及内部系统表访问；在独立克隆连接上运行，支持多查询中断与 **50,000,000 行** 物化安全护栏。
 * **多格式流式导出**支持 CSV / TSV、Excel `.xlsx` 自动分片、Parquet。可搜索并勾选要导出的字段。Parquet 遇到仅 ASCII 大小写不同的同名列时，会自动追加不冲突的数字后缀。多文件分片会生成 `_part1`、`_part2` 等后缀，遇到同名分片会停止导出并保留已有文件。若发布中途失败，已发布的分片会保留，应用会提示数量并清理未发布的临时文件。单文件仍写入保存对话框中选定的路径。
 * **跨表查找**可选择单表或所有表，合计最多显示 200 条匹配。选择「所有表」时禁用「全部替换」。
 * **快速定位**按 `Ctrl+G` 或点击网格左上角的坐标按钮，可同时输入行号 R 和列号 C，也可只填其中一项。
@@ -55,7 +55,7 @@
 | | **`tokio` / `thiserror` / `serde`** | `spawn_blocking` 异步线程池隔离、结构化脱敏错误与前后端数据序列化。 |
 | **前端界面** | **React 19** | 组件化桌面 UI 框架，构建工作区布局、交互弹窗与状态视图。 |
 | | **TypeScript 5** | 强类型约束前后端共享元数据与 IPC 请求/响应契约。 |
-| | **Tailwind CSS v4** | 亮暗双主题变量与响应式排版。 |
+| | **Tailwind CSS v4** | 瑞士纸白浅色主题变量与响应式排版。 |
 | | **Zustand 5** | 细粒度 Selector 全局状态管理，支撑列宽保持、多任务进度与轻量视图偏好。 |
 | | **HTML5 Canvas 2D** | 四层裁剪高 DPI 虚拟数据网格渲染引擎，实现 60fps 百万行平滑滚动。 |
 | | **Monaco Editor** | 懒加载只读 SQL 工作台编辑器，提供 DuckDB 语法高亮、上下文补全与错误诊断。 |
@@ -78,17 +78,17 @@ Grid21/
 │   ├── App.tsx                           # 主框架、主题同步、欢迎页、拖放导入与全局快捷键
 │   ├── index.css                         # 导入 shell/styles/tokens.css + Grid21 Canvas 报表色板与 Monaco 浮层
 │   ├── main.tsx                          # 离线 Inter / JetBrains Mono 字体与入口挂载
-│   ├── api/tauri.ts                      # 54 个强类型 Tauri IPC 通信封装（含 config.json 配置同步、更新检测、列剖析、列清洗、分组汇总与双表对账）
-│   ├── shell/                            # 标准桌面壳层（BrandLockup、ThemeToggleButton、WindowControls、ModalShell、PageHeader、ColophonPage、SwissSelect、SwissSwitch、SwissRadioGroup、ReleaseUpdateRow、CommandPalette、ToastViewport、TooltipLayer、overlayStack、tokens.css）
+│   ├── api/tauri.ts                      # 54 个强类型 Tauri IPC 通信封装（含 config.json 偏好同步、缓存清理、更新检测、列清洗与分组汇总）
+│   ├── shell/                            # 标准桌面壳层（BrandLockup、WindowControls、ModalShell、PageHeader、ColophonPage、SwissSelect、SwissSwitch、SwissRadioGroup、ReleaseUpdateRow、CommandPalette、ToastViewport、TooltipLayer、overlayStack、tokens.css）
 │   ├── store/
 │   │   ├── useWorkspaceStore.ts          # Zustand 全局状态管理（含列宽保持、多表置顶与配置同步）
 │   │   └── useWorkspaceStore.test.ts     # Vitest 状态层单元测试
 │   ├── types/grid.ts                     # 前后端共享类型定义与错误格式化
 │   └── features/
-│       ├── grid/                         # CanvasGrid、gridRenderer、useGridViewport、滚动条、列菜单、单元格编辑、智能填充与 scrollMath
-│       ├── workspace/                    # TopToolbar、SettingsPage、WorkspaceSidebar、SidebarSheetList、SidebarSchemaTree、FormulaPreviewBar、FormulaAssistPopover、formulaCatalog、BottomBar、useCommandItems 与工作区动作
+│       ├── grid/                         # CanvasGrid、gridRenderer、useGridViewport、滚动条、单元格编辑与 scrollMath
+│       ├── workspace/                    # TopToolbar、ActiveViewBar、SettingsPage、WorkspaceSidebar、SidebarSheetList、SidebarSchemaTree、FormulaPreviewBar、FormulaAssistPopover、formulaCatalog、useCommandItems 与工作区动作
 │       ├── sql/                          # SqlConsoleDrawer、MonacoSqlEditor、duckdbSqlProvider
-│       └── modals/                       # 重载、多表关联、多表合并、去重、导出、查找替换、重操作确认弹窗（统一接入 ModalShell）
+│       └── modals/                       # 列操作、拆合列、重载、多表关联、多表合并、去重、分组汇总、导出、查找替换、快速定位与公共编辑部模板（ModalOutputSection、ModalRuleList、ModalFieldPicker）
 └── src-tauri/                            # Rust + DuckDB 原生后端
     ├── Cargo.toml
     ├── tauri.conf.json                   # 应用元数据、隐藏启动与受控本地 CSP 安全策略
@@ -101,22 +101,22 @@ Grid21/
     │   ├── shell/                        # error、config（原子 JSON 配置）、window_geometry（多屏 DPI 安全窗口几何）、update_check、open_files（单实例文件接力队列）
     │   └── domain/
     │       ├── core/                     # error（脱敏）、types、session、delta、operation（任务取消/并发门控）、workspace 核心引擎
-    │       └── ops/                      # shared（多源快照/物化/表达式/Schema）、io_import、io_export、view、profile、transform、aggregate、sheet_diff、structure、join_dedup、formula、autofill、sql_console
+    │       └── ops/                      # shared（多源快照/物化/表达式/Schema）、io_import、io_export、view、profile、transform、aggregate、structure、join_dedup、formula、autofill、sql_console
     └── tests/
-        ├── integration_tests.rs          # 端到端集成与 SQL/并发安全回归测试（53 项用例）
+        ├── integration_tests.rs          # 端到端集成与 SQL/并发安全回归测试（44 项用例）
         └── perf_benchmark.rs             # 500 万行视口、填充与去重性能基准测试
 ```
 
 ## 快速使用（Windows 绿色便携版）
 
-1. 前往 [Releases](https://github.com/KrayZerld/Grid21/releases) 页面下载 `Grid21-v0.5.0-windows-x64-portable.zip`；
+1. 前往 [Releases](https://github.com/KrayZerld/Grid21/releases) 页面下载 `Grid21-v0.5.1-windows-x64-portable.zip`；
 2. 解压至任意目录，双击运行 `Grid21.exe` 即可使用（无需安装，卸载直接删除目录即可）；
 3. **系统要求**：Windows 10 / 11 (x64)，需具备系统自带的 Microsoft Edge WebView2 Runtime。
 
 > 可通过同批次发布的 `SHA256SUMS.txt` 校验压缩包完整性：
 >
 > ```powershell
-> Get-FileHash .\Grid21-v0.5.0-windows-x64-portable.zip -Algorithm SHA256
+> Get-FileHash .\Grid21-v0.5.1-windows-x64-portable.zip -Algorithm SHA256
 > ```
 
 ## 快捷键一览
@@ -133,9 +133,8 @@ Grid21/
 | `Esc` | 从设置页返回工作区 |
 | `拖放文件至窗口` | 关闭弹窗和命令面板后，可导入 CSV / TSV / TXT / XLSX / XLS / Parquet |
 | `双击顶栏空白处` | 最大化 / 还原窗口（单击拖动移动窗口） |
-| `双击单元格` / `Enter` / `F2` | 进入编辑模式（输入 `=...` 按 `Enter` 一步向量化计算整列，失焦防误触；顶部公式栏支持智能补全与 `fx` 模板） |
-| `拖拽 / 双击填充柄` | 向下智能填充序列或向量化铺满整列（按住 `Ctrl` 拖拽强制递增） |
-| `右键点击列头` | 打开列菜单（排序、Top 值/条件筛选、列类型转换、重命名/插列/删列） |
+| `双击单元格` / `Enter` / `F2` | 进入编辑模式（输入 `=...` 按 `Enter` 一步向量化计算整列，失焦防误触；顶部公式栏支持列名与函数补全） |
+| `右键 / 点击列头` | 打开列操作标准弹框（排序、`Shift` 多列排序、改名/插列/删列、类型转换、文本清洗/填充、公式、多条件与值筛选） |
 | `拖拽列头 / 列边界` | 零毫秒元数据列调序 / 调整列宽 |
 
 ## 本地数据与会话目录
@@ -143,7 +142,7 @@ Grid21/
 | 路径 | 功能说明 |
 | :--- | :--- |
 | `%LOCALAPPDATA%\Grid21\sessions\<pid>_<uuid>\` | 单次运行临时 DuckDB 会话库、自动磁盘溢写目录（`spill\`）与独占 `session.lock` 锁文件；退出自动销毁，启动自动清理异常遗留孤儿目录。 |
-| `%APPDATA%\com.kray7erld.grid21\config.json` | 主题、行高密度、NULL 徽章与多屏窗口几何配置（原子写入 + 损坏备份）。侧栏折叠、表置顶和 SQL 抽屉高度等会话状态不写入此文件。 |
+| `%APPDATA%\com.kray7erld.grid21\config.json` | 行高密度、NULL 徽章、关联/合并/去重/导出默认选项与多屏窗口几何配置（原子写入 + 损坏备份）。侧栏折叠、表置顶和 SQL 抽屉高度等会话状态不写入此文件。 |
 | `%APPDATA%\Grid21\sql_snippets.json` | SQL 工作台本地收藏片段（加锁临时文件原子写入）。 |
 
 ## 本地开发与构建
@@ -198,19 +197,7 @@ pnpm tauri:build
 
 ## 版本演进
 
-* **v0.5.0**
-  * **列级一键清洗变换工具箱**：新增公共任务取消与并发门控框架（`OperationRegistry`）及多源共享执行底座；列头菜单新增「清洗」标签页，支持文本去首尾空白（含全角空格/NBSP）、规范空白与控制符、大小写转换、向下填充（Forward Fill 保留头部空串）、空值批量填充、按字面分隔符拆分列（`SplitColumnModal`）与多列拼接（`ConcatColumnsModal`），零变化自动跳过不清空撤销历史。
-  * **无代码分组汇总（Group By）**：顶栏与命令面板新增 `GroupByModal`，支持 0~10 分组列、1~20 动态聚合指标（`COUNT(*)` / `COUNT` / `COUNT DISTINCT` / `SUM` / `AVG` / `MIN` / `MAX`）、仅统计当前筛选视图、500 万行物化保护与 `SUM(BIGINT)` `HUGEINT` 溢出自动转文本精度保护。
-  * **双表主键对账 / 差异对比（Sheet Diff）**：顶栏与命令面板新增 `SheetDiffModal`，同快照严格预检主键唯一性与非空，支持跨类型文本兼容（保留前导零）、独立空白/空串/浮点容差比对、64 位掩码窄表预计算与原生类型并排双列输出，完整返回新增/删除/变更/一致统计摘要。
-  * **活动视图、列数据剖析与开源协议升级**：整合活动视图状态条与多列排序、纯只读列数据剖析浮层、精确自适应列宽与 Windows 单实例命令行/「打开方式」文件接力；开源协议正式更新为 **GPL-3.0**。
-* **v0.4.0**
-  * **活动视图状态条与多列排序增强**：新增 `ActiveViewBar`（命中行数、多列排序序号与方向切换/删除 Chip、筛选摘要 Chip、编辑后「重新应用」提示与一键清空）；列头菜单支持主排序与 `Shift`/快捷按钮追加次排序；引入 `viewActions.ts` 串行队列、版本冲突 `CONFLICT` 统一错误码与 `sheetEpochs` 重同步防竞态。
-  * **列数据剖析与纯只读统计路径**：右键列头新增瑞士印刷风列数据剖析浮层（总行数、非空率、空值/空串计数、估算唯一值、数值 Min/Max/Avg/P50、时间范围、文本长度与 Top-10 频次点击筛选），采用独立连接 + 私有临时表增量合并与独立取消通道；同步修复 `get_column_top_values` 打开菜单静默刷盘副作用，并使列头候选值排除本列自身筛选条件。
-  * **精确自适应列宽与 Windows 单实例文件接力**：双击列边界升级为基于已加载可见区与 Canvas `measureText` 精确测量（区分比例/等宽字体与 CJK 宽度）；单实例升级支持冷启动、命令行与 Windows「打开方式」安全排队导入（支持 `.xlsm`、模态框/浮层期间自动暂缓并在关闭后逐文件续跑）。
-* **v0.3.3**
-  * **瑞士编辑排版设计语言升级**：设置页升级为无卡片盒的发丝线编辑分节排版（`PageHeader` + 底线分段选项 + `SwissSwitch` 滑块 + `.page-enter` 轻浮入场）；空态欢迎页重排为无框 7:5 瑞士扉页；关于入口由弹窗迭代为标准全页 `ColophonPage`；全量 15 处业务弹窗与列头菜单原生 `<select>` 替换为无障碍 Portal 下拉组件 `SwissSelect`，统一工作区与弹窗提示至全局 `TooltipLayer`。
-  * **手动更新检测与安全依赖清零**：设置页与命令面板新增手动 GitHub Releases 更新检测（`check_app_update` / `open_release_url`，严格 SemVer 比较与官方 Release URL 白名单校验）；升级 `rust_xlsxwriter` 至 `0.107`、`serde_json` 至 `1.0.157`、`vitest` 至 `4.1.12` 并通过 `pnpm-workspace.yaml` 锁定 `dompurify >=3.5.0`，实现 `cargo audit` 与 `pnpm audit` 双零漏洞；新增 GitHub Actions CI 工作流。
-* **v0.3.2**
-  * **顶栏标准化与交互体验统一**：顶栏全面对齐瑞士标准模板（`h-9` 单层全员满高格栅、按功能组 1px 贯通竖线分隔、柔和满高强调色与设置页纯净态）；统一去重/关联/合并/导出弹窗字段选择器（`ModalFieldPicker` + `ColumnTypeBadge`），新增跨表查找与独立快速定位弹窗（`Ctrl+G`），切表与同表重排列升级为原子帧提交。
-  * **快捷列公式智能补全与一步整列计算**：新增 `apply_column_formula` 后端命令，输入 `=...` 按 `Enter` 直接向量化计算并铺满整列（失焦自动恢复防误覆写）；顶部公式栏新增列名与 38+ 白名单函数智能补全浮层、`fx` 常用清洗模板菜单及完整键盘无障碍导航，自动规避含方括号列名。
-  * **全链路数据精度与并发安全加固**：`delete_rows` 补齐跨确认框修订号校验与切表未就绪防护；修复 >1,000 行源选区循环填充截断、科学计数法自动填充误舍入与 `RIGHT`/`FULL JOIN` 匹配计数偏差；Parquet 导入与 SQL 结果物化改用精确 DuckDB 类型映射（`DECIMAL`/`UBIGINT`/`HUGEINT` 无损保留精度）；跨表尾小批量粘贴纳入原子事务与完整撤销/重做历史；大选区统计升级为短锁快照 + 独立连接聚合，退出「先去导出」精准定位未导出脏表。
+* **v0.5.1**
+  * **界面精炼与纯浅色瑞士编辑部设计统一**：移除深色主题与冗余描述文本，精修瑞士纸白浅色配色层次；移除底栏并将选区 `COUNT` / `SUM` 整合至公式栏，移除 `fx` 模板弹窗与表格右下角拖拽填充柄；顶栏「提取 / 清除」迁至视图操作栏右侧并整合；右侧大纲栏 `SHEETS` / `FIELDS` 重命名为 `TOPS` / `SHEETS` 并支持按表名过滤。
+  * **列操作标准弹框与全站弹窗样式重构**：列操作抽离为左右双栏标准弹框（纯图标排序与列管理、6 类字段预检转换、规范控制符与空格/统一大写、空值与顺序填充、公式输入、多条件与 5 行去重值筛选）；拆分列与合并多列整合为顶栏「拆合」弹窗；移除对账功能；全站业务弹窗（关联、合并、汇总、去重、拆合、导出、重载、查找替换、定位）全面统一瑞士编辑部编号分节版式、公共输出/条件行模板与「确认 / 取消」文案，全站开关统一为 `ON ● / OFF ○` 印刷态。
+  * **设置页持久化与 5,000 万行安全护栏**：将关联文本兼容、合并来源表名、去重策略/删除行与导出目标格式及参数全部抽离至双栏编辑部设置页并持久化到 `config.json`；设置页新增配置文件与会话缓存路径列表（点击复制与一键清理孤儿缓存）；SQL 控制台与分组汇总结果集安全护栏提升至 **50,000,000 行**。

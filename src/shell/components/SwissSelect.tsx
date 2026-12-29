@@ -333,9 +333,9 @@ export function SwissSelect<T extends string | number>({
         aria-activedescendant={activeDescendantId}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={handleKeyDown}
-        className={`w-full ${triggerSizing} ${mono ? "font-mono tabular-nums" : ""} rounded-[3px] bg-[var(--swiss-surface-alt)] border ${
+        className={`w-full ${triggerSizing} ${mono ? "font-mono tabular-nums" : ""} rounded-[3px] bg-[var(--swiss-bg)] border ${
           open
-            ? "border-[var(--swiss-rule-strong)]"
+            ? "border-[var(--swiss-accent)] ring-2 ring-[var(--swiss-focus-ring)]"
             : "border-[var(--swiss-rule)] hover:border-[var(--swiss-rule-strong)]"
         } text-[var(--swiss-ink)] flex items-center justify-between gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--swiss-focus-ring)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer`}
       >
@@ -402,9 +402,9 @@ export function SwissSelect<T extends string | number>({
                     isDisabled
                       ? "opacity-40 cursor-not-allowed text-[var(--swiss-ink-muted)]"
                       : isHighlighted
-                        ? "bg-[var(--swiss-hover)] text-[var(--swiss-ink)] cursor-pointer"
+                        ? "bg-[color-mix(in_srgb,var(--swiss-accent)_13%,transparent)] text-[var(--grid-accent-ink)] font-medium cursor-pointer"
                         : isSelected
-                          ? "text-[var(--swiss-ink)] font-medium cursor-pointer"
+                          ? "bg-[color-mix(in_srgb,var(--swiss-accent)_6%,transparent)] text-[var(--grid-accent-ink)] font-medium cursor-pointer"
                           : "text-[var(--swiss-ink-secondary)] cursor-pointer"
                   }`}
                 >

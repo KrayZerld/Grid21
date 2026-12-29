@@ -5,6 +5,7 @@ import { ModalShell } from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError, type ColumnType, type SheetMeta } from "../../types/grid";
 import { ModalFieldPicker } from "./ModalFieldPicker";
+import { ModalOutputSection } from "./ModalOutputSection";
 
 interface IntersectCol {
   name: string;
@@ -28,7 +29,7 @@ export const MergeSheetsModal: React.FC = () => {
   );
   const [colSearch, setColSearch] = useState("");
   const [excludedCols, setExcludedCols] = useState<Set<string>>(() => new Set());
-  const [includeSourceColumn, setIncludeSourceColumn] = useState(false);
+  const includeSourceColumn = useWorkspaceStore((s) => s.mergeIncludeSourceColumn);
   const [outputName, setOutputName] = useState("");
   const [running, setRunning] = useState(false);
 
@@ -189,29 +190,37 @@ export const MergeSheetsModal: React.FC = () => {
         if (!running) setActiveModal(null);
       }}
       eyebrow="MERGE · UNION ALL"
-      maxWidthClassName="max-w-2xl"
+      maxWidthClassName="max-w-4xl"
     >
       <div className="flex flex-col max-h-[calc(100vh-5rem)]">
-        <div className="p-5 space-y-4 overflow-y-auto text-[13px]">
-          {/* 1. 合并表选择 */}
-          <div className="space-y-2">
+        <div className="grid grid-cols-1 lg:grid-cols-12 overflow-y-auto text-[12.5px]">
+          {/* 左栏：01 · SHEETS */}
+          <div className="lg:col-span-6 px-5 py-4 lg:pr-6 lg:border-r lg:border-[var(--swiss-rule)] space-y-2.5">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+              <span>01 · SHEETS</span>
+              <span className="tracking-[0.12em] tabular-nums">
+                {selectedSheets.length}/{orderedSheets.length} · {totalEstimatedRows.toLocaleString()} ROWS
+              </span>
+            </div>
+
             <div className="flex items-center justify-between gap-2">
-              <div className="font-medium opacity-85">
-                合并表选择（已选 {selectedSheets.length} / {orderedSheets.length} 张，预计{" "}
-                {totalEstimatedRows.toLocaleString()} 行）
-              </div>
-              <div className="flex items-center gap-2 text-xs">
+              <span className="text-xs font-medium text-[var(--swiss-ink-secondary)]">
+                待合并表与顺序
+              </span>
+              <div className="flex items-center gap-3 font-mono text-[10.5px] tracking-[0.12em] uppercase">
                 <button
                   type="button"
+                  disabled={running}
                   onClick={() => setSelectedIds(new Set(orderedSheetIds))}
-                  className="text-xs opacity-75 hover:opacity-100 hover:underline cursor-pointer"
+                  className="text-[var(--swiss-accent)] hover:underline underline-offset-4 cursor-pointer disabled:opacity-40"
                 >
                   全选
                 </button>
                 <button
                   type="button"
+                  disabled={running}
                   onClick={() => setSelectedIds(new Set())}
-                  className="text-xs opacity-75 hover:opacity-100 hover:underline cursor-pointer"
+                  className="text-[var(--swiss-ink-muted)] hover:text-[var(--swiss-ink)] hover:underline underline-offset-4 cursor-pointer disabled:opacity-40"
                 >
                   清空
                 </button>
@@ -219,7 +228,7 @@ export const MergeSheetsModal: React.FC = () => {
             </div>
 
             <div
-              className="max-h-40 overflow-y-auto rounded-[5px] border divide-y"
+              className="max-h-72 overflow-y-auto rounded-[4px] border divide-y"
               style={{
                 backgroundColor: "var(--swiss-bg)",
                 borderColor: "var(--swiss-rule)",
@@ -231,17 +240,20 @@ export const MergeSheetsModal: React.FC = () => {
                 return (
                   <div
                     key={s.sheetId}
-                    className="flex items-center justify-between gap-2 px-3 py-2"
+                    className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[var(--swiss-accent-soft)] transition-colors"
                     style={{ borderColor: "var(--grid-line)" }}
                   >
                     <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={checked}
+                        disabled={running}
                         onChange={() => toggleSheet(s.sheetId)}
                       />
-                      <span className="truncate font-medium">{s.alias}</span>
-                      <span className="text-[11px] font-mono opacity-60 shrink-0">
+                      <span className="truncate font-medium text-[var(--swiss-ink)]">
+                        {s.alias}
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums text-[var(--swiss-ink-muted)] shrink-0">
                         {s.totalRows.toLocaleString()} 行 · {s.columns.length} 列
                       </span>
                     </label>
@@ -249,18 +261,18 @@ export const MergeSheetsModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => moveSheet(idx, -1)}
-                        disabled={idx === 0}
+                        disabled={running || idx === 0}
                         aria-label="上移合并顺序"
-                        className="p-1 rounded hover:bg-[var(--swiss-hover)] disabled:opacity-25 cursor-pointer"
+                        className="p-1 rounded-[3px] hover:bg-[var(--swiss-hover)] disabled:opacity-25 cursor-pointer"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => moveSheet(idx, 1)}
-                        disabled={idx === orderedSheets.length - 1}
+                        disabled={running || idx === orderedSheets.length - 1}
                         aria-label="下移合并顺序"
-                        className="p-1 rounded hover:bg-[var(--swiss-hover)] disabled:opacity-25 cursor-pointer"
+                        className="p-1 rounded-[3px] hover:bg-[var(--swiss-hover)] disabled:opacity-25 cursor-pointer"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
@@ -271,69 +283,76 @@ export const MergeSheetsModal: React.FC = () => {
             </div>
           </div>
 
-          {/* 2. 输出字段选择（交集列） */}
-          <ModalFieldPicker
-            label="输出字段"
-            items={commonFieldItems}
-            selectedIds={selectedOutputSet}
-            search={colSearch}
-            onSearchChange={setColSearch}
-            onToggle={toggleCol}
-            onSelectAll={selectAllCols}
-            onClearAll={clearAllCols}
-            disabled={running}
-            emptyContent={
-              selectedSheets.length < 2 ? (
-                <div
-                  className="p-4 rounded-[5px] border text-center text-xs opacity-70"
-                  style={{
-                    backgroundColor: "var(--swiss-surface-alt)",
-                    borderColor: "var(--swiss-rule)",
-                  }}
-                >
-                  请至少勾选 2 张表以计算可合并的公共字段
-                </div>
-              ) : commonColumns.length === 0 ? (
-                <div
-                  className="p-4 rounded-[5px] border text-center text-xs"
-                  style={{
-                    backgroundColor: "var(--swiss-danger-soft)",
-                    borderColor: "var(--swiss-rule)",
-                    color: "var(--swiss-danger-ink)",
-                  }}
-                >
-                  当前选中的表之间没有共同列名，无法按列名交集合并
-                </div>
-              ) : undefined
-            }
-            footer={
-              commonColumns.some((c) => c.typeUnifiedToVarchar) ? (
-                <div className="text-[11px] opacity-65">
-                  * 标注字段在各表类型不一致，合并后将自动统一为文本 (VARCHAR)
-                </div>
-              ) : undefined
-            }
-          />
+          {/* 右栏：02 · COMMON FIELDS / 03 · OUTPUT */}
+          <div className="lg:col-span-6 px-5 py-4 lg:pl-6 border-t lg:border-t-0 border-[var(--swiss-rule)] flex flex-col justify-between gap-4">
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>02 · COMMON FIELDS</span>
+                <span className="tracking-[0.12em] tabular-nums">
+                  {selectedOutputCols.length} / {commonColumns.length}
+                </span>
+              </div>
 
-          {/* 3. 输出配置 */}
-          <div className="grid grid-cols-2 gap-3 items-end">
-            <label className="space-y-1.5">
-              <div className="font-medium opacity-85">新表名称</div>
-              <input
-                value={outputName}
-                onChange={(e) => setOutputName(e.target.value)}
-                placeholder={`${firstSelectedAlias}_merged`}
-                className="swiss-field w-full h-8.5 rounded-[3px] px-2.5 text-[13px]"
+              <ModalFieldPicker
+                label="输出字段"
+                items={commonFieldItems}
+                selectedIds={selectedOutputSet}
+                search={colSearch}
+                onSearchChange={setColSearch}
+                onToggle={toggleCol}
+                onSelectAll={selectAllCols}
+                onClearAll={clearAllCols}
+                disabled={running}
+                emptyContent={
+                  selectedSheets.length < 2 ? (
+                    <div
+                      className="p-4 rounded-[4px] border text-center text-xs text-[var(--swiss-ink-muted)]"
+                      style={{
+                        backgroundColor: "var(--swiss-surface-alt)",
+                        borderColor: "var(--swiss-rule)",
+                      }}
+                    >
+                      请至少勾选 2 张表以计算公共字段
+                    </div>
+                  ) : commonColumns.length === 0 ? (
+                    <div
+                      className="p-4 rounded-[4px] border text-center text-xs"
+                      style={{
+                        backgroundColor: "var(--swiss-danger-soft)",
+                        borderColor: "var(--swiss-rule)",
+                        color: "var(--swiss-danger-ink)",
+                      }}
+                    >
+                      选中表之间没有共同列名，无法合并
+                    </div>
+                  ) : undefined
+                }
+                footer={
+                  commonColumns.some((c) => c.typeUnifiedToVarchar) ? (
+                    <div className="text-[11px] text-[var(--swiss-ink-muted)]">
+                      * 类型不一致字段合并后统一为 VARCHAR
+                    </div>
+                  ) : undefined
+                }
               />
-            </label>
-            <label className="flex items-center gap-2 h-9 cursor-pointer text-xs">
-              <input
-                type="checkbox"
-                checked={includeSourceColumn}
-                onChange={(e) => setIncludeSourceColumn(e.target.checked)}
+            </section>
+
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>03 · OUTPUT</span>
+                <span className="tracking-[0.12em]">
+                  {includeSourceColumn ? "WITH _SOURCE" : "NEW SHEET"}
+                </span>
+              </div>
+
+              <ModalOutputSection
+                showNewSheetName
+                outputName={outputName}
+                onOutputNameChange={setOutputName}
+                outputNamePlaceholder={`${firstSelectedAlias}_merged`}
+                disabled={running}
               />
-              <span>附加来源表名列 (_source)</span>
-            </label>
+            </section>
           </div>
         </div>
 
@@ -356,7 +375,7 @@ export const MergeSheetsModal: React.FC = () => {
             disabled={running || selectedSheets.length < 2 || selectedOutputCols.length === 0}
             className="swiss-btn-primary px-4 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer disabled:opacity-50"
           >
-            {running ? "合并中..." : "确认"}
+            {running ? "处理中..." : "确认"}
           </button>
         </div>
       </div>

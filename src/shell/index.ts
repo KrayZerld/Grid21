@@ -40,10 +40,6 @@ export {
 } from "./components/SwissSelect";
 export { SwissSwitch, type SwissSwitchProps } from "./components/SwissSwitch";
 export {
-  ThemeToggleButton,
-  type ThemeToggleButtonProps,
-} from "./components/ThemeToggleButton";
-export {
   ToastViewport,
   type ToastViewportProps,
 } from "./components/ToastViewport";
@@ -85,19 +81,6 @@ export {
   isTauriRuntime,
   type BackendErrorPayload,
 } from "./lib/tauriRuntime";
-export {
-  THEME_CYCLE_ORDER,
-  applyThemeAttr,
-  formatThemeLabel,
-  getSystemTheme,
-  nextThemeMode,
-  readCachedThemeMode,
-  resolveTheme,
-  useThemeSync,
-  writeCachedThemeMode,
-  type ResolvedTheme,
-  type ThemeMode,
-} from "./lib/useTheme";
 export {
   useToastStore,
   type ToastItem,

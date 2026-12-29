@@ -3,7 +3,6 @@ import { findColAtX } from "./scrollMath";
 
 export const HEADER_HEIGHT = 34;
 export const ADD_COL_WIDTH = 36;
-export const FILL_HANDLE_SIZE = 6;
 export const CELL_PAD_X = 9;
 
 export const FONT_TEXT = '13px "Inter Variable", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif';
@@ -28,23 +27,6 @@ function fillRoundedRect(
     ctx.rect(x, y, w, h);
   }
   ctx.fill();
-}
-
-function strokeRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
-  ctx.beginPath();
-  if (typeof ctx.roundRect === "function") {
-    ctx.roundRect(x, y, w, h, r);
-  } else {
-    ctx.rect(x, y, w, h);
-  }
-  ctx.stroke();
 }
 
 export function typeBadge(t: ColumnType): string {
@@ -107,10 +89,8 @@ export interface GridRenderParams {
     row: number,
     col: number
   ) => { value: string | null; isDelta: boolean; loaded: boolean };
-  fillDragTargetRow: number | null;
   draggingColIdx: number | null;
   dropColIdx: number | null;
-  resolvedTheme: string;
   showNullBadge: boolean;
   hoverRow: number | null;
   hoverHeaderCol: number | null;
@@ -146,43 +126,41 @@ interface GridPalette {
   cBadgeBoolFg: string;
 }
 
-let cachedThemeKey: string | null = null;
 let cachedPalette: GridPalette | null = null;
 
-function getGridPalette(themeKey: string): GridPalette {
-  if (cachedThemeKey === themeKey && cachedPalette) {
+function getGridPalette(): GridPalette {
+  if (cachedPalette) {
     return cachedPalette;
   }
   const cs = getComputedStyle(document.documentElement);
   const palette: GridPalette = {
-    cCanvasVoid: cs.getPropertyValue("--swiss-bg").trim() || "#f7f7f5",
-    cBg: cs.getPropertyValue("--grid-bg").trim() || "#fcfcfb",
-    cZebra: cs.getPropertyValue("--grid-zebra").trim() || "#f7f7f5",
-    cHeaderBg: cs.getPropertyValue("--grid-header-bg").trim() || "#f3f3f1",
-    cHeaderHover: cs.getPropertyValue("--grid-header-hover").trim() || "#eaeae6",
-    cHeaderActive: cs.getPropertyValue("--grid-header-active-bg").trim() || "rgba(31,138,112,0.085)",
-    cLine: cs.getPropertyValue("--grid-line").trim() || "#e7e7e3",
-    cLineV: cs.getPropertyValue("--grid-line-v").trim() || "rgba(124,126,130,0.16)",
-    cHeaderLine: cs.getPropertyValue("--grid-header-line").trim() || "#dadad5",
+    cCanvasVoid: cs.getPropertyValue("--swiss-bg").trim() || "#ffffff",
+    cBg: cs.getPropertyValue("--grid-bg").trim() || "#ffffff",
+    cZebra: cs.getPropertyValue("--grid-zebra").trim() || "#fafaf8",
+    cHeaderBg: cs.getPropertyValue("--grid-header-bg").trim() || "#f5f5f2",
+    cHeaderHover: cs.getPropertyValue("--grid-header-hover").trim() || "#ecece8",
+    cHeaderActive: cs.getPropertyValue("--grid-header-active-bg").trim() || "rgba(27,122,99,0.09)",
+    cLine: cs.getPropertyValue("--grid-line").trim() || "#eaeae5",
+    cLineV: cs.getPropertyValue("--grid-line-v").trim() || "rgba(24,25,27,0.085)",
+    cHeaderLine: cs.getPropertyValue("--grid-header-line").trim() || "#dadad4",
     cHeaderRule: cs.getPropertyValue("--grid-header-rule").trim() || "#2c2e33",
     cText: cs.getPropertyValue("--grid-text").trim() || "#18191b",
-    cMuted: cs.getPropertyValue("--grid-muted").trim() || "#7c7e82",
-    cNull: cs.getPropertyValue("--grid-null-text").trim() || "#a4a6aa",
-    cSelFill: cs.getPropertyValue("--grid-selection-fill").trim() || "rgba(31,138,112,0.09)",
-    cSelBorder: cs.getPropertyValue("--grid-selection-border").trim() || "#1f8a70",
+    cMuted: cs.getPropertyValue("--grid-muted").trim() || "#787a80",
+    cNull: cs.getPropertyValue("--grid-null-text").trim() || "#a5a7ac",
+    cSelFill: cs.getPropertyValue("--grid-selection-fill").trim() || "rgba(27,122,99,0.085)",
+    cSelBorder: cs.getPropertyValue("--grid-selection-border").trim() || "#1b7a63",
     cDelta: cs.getPropertyValue("--grid-delta-dot").trim() || "#d97706",
-    cHoverRow: cs.getPropertyValue("--grid-row-hover").trim() || "rgba(24,25,27,0.026)",
-    cPrimary: cs.getPropertyValue("--grid-selection-border").trim() || "#1f8a70",
-    cBadgeTextBg: cs.getPropertyValue("--grid-badge-text-bg").trim() || "rgba(76,78,82,0.08)",
-    cBadgeTextFg: cs.getPropertyValue("--grid-badge-text-fg").trim() || "#4c4e52",
-    cBadgeNumBg: cs.getPropertyValue("--grid-badge-num-bg").trim() || "rgba(43,91,132,0.10)",
-    cBadgeNumFg: cs.getPropertyValue("--grid-badge-num-fg").trim() || "#2b5b84",
-    cBadgeDateBg: cs.getPropertyValue("--grid-badge-date-bg").trim() || "rgba(107,78,113,0.10)",
+    cHoverRow: cs.getPropertyValue("--grid-row-hover").trim() || "rgba(24,25,27,0.028)",
+    cPrimary: cs.getPropertyValue("--grid-selection-border").trim() || "#1b7a63",
+    cBadgeTextBg: cs.getPropertyValue("--grid-badge-text-bg").trim() || "rgba(74,76,81,0.08)",
+    cBadgeTextFg: cs.getPropertyValue("--grid-badge-text-fg").trim() || "#4a4c51",
+    cBadgeNumBg: cs.getPropertyValue("--grid-badge-num-bg").trim() || "rgba(37,85,125,0.095)",
+    cBadgeNumFg: cs.getPropertyValue("--grid-badge-num-fg").trim() || "#25557d",
+    cBadgeDateBg: cs.getPropertyValue("--grid-badge-date-bg").trim() || "rgba(107,78,113,0.095)",
     cBadgeDateFg: cs.getPropertyValue("--grid-badge-date-fg").trim() || "#6b4e71",
-    cBadgeBoolBg: cs.getPropertyValue("--grid-badge-bool-bg").trim() || "rgba(154,96,22,0.10)",
+    cBadgeBoolBg: cs.getPropertyValue("--grid-badge-bool-bg").trim() || "rgba(154,96,22,0.095)",
     cBadgeBoolFg: cs.getPropertyValue("--grid-badge-bool-fg").trim() || "#9a6016",
   };
-  cachedThemeKey = themeKey;
   cachedPalette = palette;
   return palette;
 }
@@ -221,10 +199,8 @@ export function renderCanvasGrid(params: GridRenderParams): void {
     visibleRowCapacity,
     selection,
     getCellDisplay,
-    fillDragTargetRow,
     draggingColIdx,
     dropColIdx,
-    resolvedTheme,
     showNullBadge,
     hoverRow,
     hoverHeaderCol,
@@ -243,7 +219,7 @@ export function renderCanvasGrid(params: GridRenderParams): void {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const palette = getGridPalette(resolvedTheme);
+  const palette = getGridPalette();
   const {
     cCanvasVoid,
     cBg,
@@ -389,7 +365,7 @@ export function renderCanvasGrid(params: GridRenderParams): void {
     ctx.stroke();
   }
 
-  // 选区外边框与填充柄
+  // 选区外边框
   if (sheet.visibleRows > 0 && sheet.columns.length > 0) {
     const bx0 = rowHeaderWidth + (colOffsets[selC0] ?? 0) - scrollLeft;
     const bx1 = rowHeaderWidth + (colOffsets[selC1 + 1] ?? 0) - scrollLeft;
@@ -405,29 +381,6 @@ export function renderCanvasGrid(params: GridRenderParams): void {
         Math.max(0, bx1 - bx0 - 1.5),
         Math.max(0, by1 - by0 - 1.5)
       );
-
-      if (selC0 === selC1) {
-        const hx = bx1 - FILL_HANDLE_SIZE / 2 - 1.5;
-        const hy = by1 - FILL_HANDLE_SIZE / 2 - 1.5;
-        ctx.fillStyle = cSelBorder;
-        fillRoundedRect(ctx, hx, hy, FILL_HANDLE_SIZE, FILL_HANDLE_SIZE, 1.5);
-        ctx.strokeStyle = cBg;
-        ctx.lineWidth = 1.25;
-        strokeRoundedRect(ctx, hx - 0.5, hy - 0.5, FILL_HANDLE_SIZE + 1, FILL_HANDLE_SIZE + 1, 1.5);
-      }
-    }
-
-    if (fillDragTargetRow !== null && fillDragTargetRow > selR1 && selC0 === selC1) {
-      const fy0 = HEADER_HEIGHT + (selR1 + 1 - topRow) * rowHeight;
-      const fy1 = HEADER_HEIGHT + (fillDragTargetRow - topRow + 1) * rowHeight;
-      if (fy1 > fy0) {
-        ctx.save();
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = cPrimary;
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(bx0 + 0.75, fy0, Math.max(0, bx1 - bx0 - 1.5), fy1 - fy0);
-        ctx.restore();
-      }
     }
   }
   ctx.restore();

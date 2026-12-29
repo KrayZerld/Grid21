@@ -40,7 +40,7 @@ export const ConfirmHeavyOpModal: React.FC = () => {
       <div className="max-h-[calc(100vh-5rem)] overflow-y-auto p-5 space-y-4 text-[13px]">
         <div className="flex items-start gap-3">
           <div
-            className="w-8 h-8 rounded-[5px] border flex items-center justify-center shrink-0"
+            className="w-8 h-8 rounded-[4px] border flex items-center justify-center shrink-0"
             style={{
               backgroundColor: "var(--swiss-danger-soft)",
               borderColor: "color-mix(in srgb, var(--swiss-danger) 30%, transparent)",

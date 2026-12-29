@@ -3,7 +3,6 @@ import * as monaco from "monaco-editor/editor";
 import {
   ensureMonacoSqlReady,
   formatSqlIdentifier,
-  GRID21_DARK_THEME,
   GRID21_LIGHT_THEME,
   setSqlErrorMarker,
 } from "./duckdbSqlProvider";
@@ -19,7 +18,6 @@ export interface MonacoSqlEditorHandle {
 
 interface MonacoSqlEditorProps {
   initialValue: string;
-  isDark: boolean;
   visible: boolean;
   onChange: (value: string) => void;
   onRunRequested: () => void;
@@ -27,7 +25,7 @@ interface MonacoSqlEditorProps {
 }
 
 const MonacoSqlEditor = forwardRef<MonacoSqlEditorHandle, MonacoSqlEditorProps>(
-  ({ initialValue, isDark, visible, onChange, onRunRequested, onReady }, ref) => {
+  ({ initialValue, visible, onChange, onRunRequested, onReady }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
     const onChangeRef = useRef(onChange);
@@ -46,7 +44,7 @@ const MonacoSqlEditor = forwardRef<MonacoSqlEditorHandle, MonacoSqlEditorProps>(
       const instance = monaco.editor.create(mountEl, {
         value: initialValue,
         language: "sql",
-        theme: isDark ? GRID21_DARK_THEME : GRID21_LIGHT_THEME,
+        theme: GRID21_LIGHT_THEME,
         automaticLayout: true,
         fixedOverflowWidgets: true,
         fontSize: 13.5,
@@ -102,10 +100,6 @@ const MonacoSqlEditor = forwardRef<MonacoSqlEditorHandle, MonacoSqlEditorProps>(
       // 仅挂载/卸载时创建与销毁 Monaco 实例，主题与内容变更由下方受控同步处理
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
-
-    useEffect(() => {
-      monaco.editor.setTheme(isDark ? GRID21_DARK_THEME : GRID21_LIGHT_THEME);
-    }, [isDark]);
 
     // 从设置页返回时只重排，焦点由抽屉打开动作管理。
     useEffect(() => {

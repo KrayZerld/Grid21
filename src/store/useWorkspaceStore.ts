@@ -1,14 +1,13 @@
 import { create } from "zustand";
-import { api, type AppUpdateInfo } from "../api/tauri";
+import { api, type AppConfig, type AppPreferencesPatch, type AppUpdateInfo } from "../api/tauri";
 import {
   formatError,
   isTauriRuntime,
   useToastStore,
-  type ResolvedTheme,
-  type ThemeMode,
   type ToastItem,
 } from "../shell";
 import type {
+  ExportConfig,
   FormulaHint,
   GridSelection,
   ProgressPayload,
@@ -25,10 +24,9 @@ export type ModalKind =
   | "reload"
   | "findReplace"
   | "gotoCoord"
-  | "splitColumn"
-  | "concatColumns"
+  | "columnSplitConcat"
+  | "columnActions"
   | "groupBy"
-  | "sheetDiff"
   | "closeConfirm";
 
 export interface HeavyOpPrompt {
@@ -63,10 +61,20 @@ interface WorkspaceStore {
   staleViewSheetIds: Record<string, boolean>;
 
   // UI 布局与偏好（由 Rust config.json 统一持久化）
-  themeMode: ThemeMode;
-  resolvedTheme: ResolvedTheme;
   showNullBadge: boolean;
   rowHeight: 30 | 36;
+  joinCastKeysAsText: boolean;
+  mergeIncludeSourceColumn: boolean;
+  dedupKeepStrategy: "first" | "last";
+  dedupExportDuplicates: boolean;
+  exportFormat: ExportConfig["format"];
+  exportCsvDelimiter: string;
+  exportCsvEncoding: ExportConfig["encoding"];
+  exportCsvQuoteAll: boolean;
+  exportCsvNullRepr: string;
+  exportXlsxSplitMode: ExportConfig["xlsxSplitMode"];
+  exportXlsxChunkRows: number;
+  exportParquetCompression: ExportConfig["parquetCompression"];
   settingsOpen: boolean;
   aboutOpen: boolean;
   updateInfo: AppUpdateInfo | null;
@@ -105,8 +113,7 @@ interface WorkspaceStore {
   clearViewStale: (sheetId: string) => void;
   updateColumnWidthLocal: (sheetId: string, colId: string, width: number) => void;
 
-  setThemeMode: (mode: ThemeMode) => void;
-  setResolvedTheme: (t: ResolvedTheme) => void;
+  updatePreferences: (patch: AppPreferencesPatch) => void;
   setShowNullBadge: (show: boolean) => void;
   setRowHeight: (h: 30 | 36) => void;
   setSettingsOpen: (open: boolean) => void;
@@ -270,9 +277,15 @@ function enqueuePreferenceWrite(write: () => Promise<unknown>) {
   return pending;
 }
 
-let themePrefVersion = 0;
-let rowHeightPrefVersion = 0;
-let showNullBadgePrefVersion = 0;
+const prefVersions: Partial<Record<keyof AppPreferencesPatch, number>> = {};
+
+function bumpPrefVersions(patch: AppPreferencesPatch) {
+  for (const key of Object.keys(patch) as (keyof AppPreferencesPatch)[]) {
+    if (patch[key] !== undefined) {
+      prefVersions[key] = (prefVersions[key] ?? 0) + 1;
+    }
+  }
+}
 
 export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   sheets: [],
@@ -286,14 +299,20 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   viewBusySheetIds: {},
   staleViewSheetIds: {},
 
-  themeMode: "system",
-  resolvedTheme:
-    typeof window !== "undefined" &&
-    window.matchMedia?.("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light",
   showNullBadge: true,
   rowHeight: 30,
+  joinCastKeysAsText: false,
+  mergeIncludeSourceColumn: false,
+  dedupKeepStrategy: "first",
+  dedupExportDuplicates: false,
+  exportFormat: "csv",
+  exportCsvDelimiter: ",",
+  exportCsvEncoding: "utf8-bom",
+  exportCsvQuoteAll: false,
+  exportCsvNullRepr: "",
+  exportXlsxSplitMode: "files",
+  exportXlsxChunkRows: 1_000_000,
+  exportParquetCompression: "snappy",
   settingsOpen: false,
   aboutOpen: false,
   updateInfo: null,
@@ -317,16 +336,31 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   bootstrapConfig: async () => {
     if (!isTauriRuntime()) return;
-    const themeVer = themePrefVersion;
-    const rowHeightVer = rowHeightPrefVersion;
-    const nullBadgeVer = showNullBadgePrefVersion;
+    const snap = { ...prefVersions };
     try {
-      const cfg = await api.getAppConfig();
+      const cfg: AppConfig = await api.getAppConfig();
+      const pick = <K extends keyof AppPreferencesPatch>(
+        key: K,
+        state: WorkspaceStore
+      ): AppConfig[K] =>
+        (prefVersions[key] ?? 0) === (snap[key] ?? 0)
+          ? cfg[key]
+          : (state[key] as unknown as AppConfig[K]);
       set((state) => ({
-        themeMode: themePrefVersion === themeVer ? cfg.theme : state.themeMode,
-        rowHeight: rowHeightPrefVersion === rowHeightVer ? cfg.rowHeight : state.rowHeight,
-        showNullBadge:
-          showNullBadgePrefVersion === nullBadgeVer ? cfg.showNullBadge : state.showNullBadge,
+        rowHeight: pick("rowHeight", state),
+        showNullBadge: pick("showNullBadge", state),
+        joinCastKeysAsText: pick("joinCastKeysAsText", state),
+        mergeIncludeSourceColumn: pick("mergeIncludeSourceColumn", state),
+        dedupKeepStrategy: pick("dedupKeepStrategy", state),
+        dedupExportDuplicates: pick("dedupExportDuplicates", state),
+        exportFormat: pick("exportFormat", state),
+        exportCsvDelimiter: pick("exportCsvDelimiter", state),
+        exportCsvEncoding: pick("exportCsvEncoding", state),
+        exportCsvQuoteAll: pick("exportCsvQuoteAll", state),
+        exportCsvNullRepr: pick("exportCsvNullRepr", state),
+        exportXlsxSplitMode: pick("exportXlsxSplitMode", state),
+        exportXlsxChunkRows: pick("exportXlsxChunkRows", state),
+        exportParquetCompression: pick("exportParquetCompression", state),
       }));
     } catch (err) {
       useToastStore.getState().pushToast("error", formatError(err, "读取配置文件失败").message);
@@ -542,34 +576,17 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
       ),
     })),
 
-  setThemeMode: (themeMode) => {
-    themePrefVersion += 1;
-    set({ themeMode });
+  updatePreferences: (patch) => {
+    bumpPrefVersions(patch);
+    set(patch);
     if (isTauriRuntime()) {
-      void enqueuePreferenceWrite(() => api.setTheme(themeMode)).catch((err) => {
-        useToastStore.getState().pushToast("error", formatError(err, "保存主题设置失败").message);
+      void enqueuePreferenceWrite(() => api.updateAppPreferences(patch)).catch((err) => {
+        useToastStore.getState().pushToast("error", formatError(err, "保存设置失败").message);
       });
     }
   },
-  setResolvedTheme: (resolvedTheme) => set({ resolvedTheme }),
-  setShowNullBadge: (showNullBadge) => {
-    showNullBadgePrefVersion += 1;
-    set({ showNullBadge });
-    if (isTauriRuntime()) {
-      void enqueuePreferenceWrite(() => api.updateAppPreferences({ showNullBadge })).catch((err) => {
-        useToastStore.getState().pushToast("error", formatError(err, "保存空值徽章设置失败").message);
-      });
-    }
-  },
-  setRowHeight: (rowHeight) => {
-    rowHeightPrefVersion += 1;
-    set({ rowHeight });
-    if (isTauriRuntime()) {
-      void enqueuePreferenceWrite(() => api.updateAppPreferences({ rowHeight })).catch((err) => {
-        useToastStore.getState().pushToast("error", formatError(err, "保存行高设置失败").message);
-      });
-    }
-  },
+  setShowNullBadge: (showNullBadge) => get().updatePreferences({ showNullBadge }),
+  setRowHeight: (rowHeight) => get().updatePreferences({ rowHeight }),
   setSettingsOpen: (settingsOpen) =>
     set((state) => ({
       settingsOpen,
@@ -647,13 +664,13 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
         activeModal === "dedup" ||
         activeModal === "vlookup" ||
         activeModal === "findReplace" ||
-        activeModal === "splitColumn" ||
-        activeModal === "concatColumns" ||
+        activeModal === "columnSplitConcat" ||
+        activeModal === "columnActions" ||
         activeModal === "groupBy"
           ? sheetId ?? state.activeSheetId
           : null,
       modalColId:
-        activeModal === "splitColumn" || activeModal === "concatColumns"
+        activeModal === "columnSplitConcat" || activeModal === "columnActions"
           ? colId ?? null
           : null,
     })),

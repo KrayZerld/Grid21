@@ -6,7 +6,7 @@ use crate::domain::core::error::{GridError, GridResult};
 use crate::domain::core::types::{quote_ident, ColumnMeta, ColumnType, SheetMeta};
 use crate::domain::core::workspace::{TempTableGuard, WorkspaceManager};
 
-pub const MAX_SQL_RESULT_ROWS: u64 = 5_000_000;
+pub const MAX_SQL_RESULT_ROWS: u64 = 50_000_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -521,7 +521,7 @@ pub fn validate_readonly_sql(raw_sql: &str) -> GridResult<String> {
     Ok(trimmed.to_string())
 }
 
-/// 功能 5：在独立克隆连接上异步执行只读 SQL，支持多查询独立中断与 5,000,000 行上限保护，结果物化为新 Sheet
+/// 功能 5：在独立克隆连接上异步执行只读 SQL，支持多查询独立中断与 50,000,000 行上限保护，结果物化为新 Sheet
 pub fn execute_sql_query(
     ws: &WorkspaceManager,
     raw_sql: &str,
@@ -560,7 +560,7 @@ pub fn execute_sql_query(
     let stage_guard = TempTableGuard::new(&query_conn, stage_table.clone());
     let mut phys_guard = TempTableGuard::new(&query_conn, target_phys.clone());
 
-    // 2. 在无主锁阻塞状态下执行耗时查询，严格保留查询顺序并应用 5,000,000 行防写爆上限
+    // 2. 在无主锁阻塞状态下执行耗时查询，严格保留查询顺序并应用 50,000,000 行防写爆上限
     let exec_res = (|| -> GridResult<(Vec<ColumnMeta>, u64)> {
         query_conn.execute_batch("SET preserve_insertion_order=true;")?;
 

@@ -7,17 +7,13 @@ import {
   isFormulaInput,
   type CellDraft,
 } from "../grid/cellEditing";
-import {
-  FormulaCompletionPopover,
-  FormulaTemplatePopover,
-} from "./FormulaAssistPopover";
+import { FormulaCompletionPopover } from "./FormulaAssistPopover";
 import {
   analyzeFormulaCursor,
   applyFormulaSuggestion,
   getFormulaSuggestions,
   nextSuggestionIndex,
   type FormulaSuggestion,
-  type FormulaTemplateSpec,
 } from "./formulaCatalog";
 
 type EditingTarget = { draft: CellDraft; selection: GridSelection };
@@ -43,6 +39,7 @@ export const FormulaPreviewBar: React.FC = () => {
   const activeCellValue = useWorkspaceStore((s) => s.activeCellValue);
   const activeCellIsNull = useWorkspaceStore((s) => s.activeCellIsNull);
   const lastFormulaHint = useWorkspaceStore((s) => s.lastFormulaHint);
+  const selectionStats = useWorkspaceStore((s) => s.selectionStats);
   const revision = useWorkspaceStore((s) => s.activeCellRevision);
   const loaded = revision !== null;
   const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
@@ -53,10 +50,8 @@ export const FormulaPreviewBar: React.FC = () => {
   const [caretPos, setCaretPos] = useState(0);
   const [assistDismissed, setAssistDismissed] = useState(false);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(0);
-  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
 
   const sessionRef = useRef(0);
-  const templateButtonRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const editingTargetRef = useRef<EditingTarget | null>(null);
 
@@ -76,7 +71,7 @@ export const FormulaPreviewBar: React.FC = () => {
     return getFormulaSuggestions(cursorContext, activeSheet.columns);
   }, [cursorContext, activeSheet]);
 
-  const assistOpen = focused && !templateMenuOpen && suggestions.length > 0;
+  const assistOpen = focused && suggestions.length > 0;
   const clampedSuggestionIdx =
     suggestions.length > 0 ? Math.min(activeSuggestionIdx, suggestions.length - 1) : 0;
   const highlighted = suggestions[clampedSuggestionIdx];
@@ -107,29 +102,12 @@ export const FormulaPreviewBar: React.FC = () => {
 
   const isTypingFormula = focused && isFormulaInput(draft);
 
-  const ensureDraftStarted = (): boolean => {
-    if (editingTargetRef.current) return true;
-    if (!col) return false;
-    const cell = beginCellDraft(
-      activeSheet.sheetId,
-      selection.focusRow,
-      selection.focusCol,
-      col.colId,
-      { loaded, revision, value: activeCellIsNull ? null : activeCellValue }
-    );
-    if (!cell) return false;
-    sessionRef.current += 1;
-    editingTargetRef.current = { draft: cell, selection };
-    return true;
-  };
-
   const restoreOriginal = () => {
     const orig = editingTargetRef.current?.draft.value ?? activeCellValue;
     editingTargetRef.current = null;
     setDraft(orig);
     setFocused(false);
     setAssistDismissed(false);
-    setTemplateMenuOpen(false);
   };
 
   const commitDraft = async (value: string, explicitSubmit: boolean) => {
@@ -161,31 +139,6 @@ export const FormulaPreviewBar: React.FC = () => {
       if (el) {
         el.focus();
         el.setSelectionRange(nextCursor, nextCursor);
-      }
-    });
-  };
-
-  const closeTemplates = () => {
-    setTemplateMenuOpen(false);
-    if (editingTargetRef.current) inputRef.current?.focus();
-    else templateButtonRef.current?.focus();
-  };
-
-  const applyTemplate = (tpl: FormulaTemplateSpec) => {
-    setTemplateMenuOpen(false);
-    if (!ensureDraftStarted()) return;
-    setFocused(true);
-    setDraft(tpl.insertText);
-    setCaretPos(tpl.cursorOffset);
-    setActiveSuggestionIdx(0);
-    setAssistDismissed(false);
-    const session = sessionRef.current;
-    requestAnimationFrame(() => {
-      if (session !== sessionRef.current || !editingTargetRef.current) return;
-      const el = inputRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(tpl.cursorOffset, tpl.cursorOffset);
       }
     });
   };
@@ -233,42 +186,16 @@ export const FormulaPreviewBar: React.FC = () => {
         style={{ backgroundColor: "var(--swiss-rule)" }}
       />
 
-      {/* 可点击 fx 按钮：弹出常用列公式模板 */}
-      <div className="relative shrink-0">
-        <button
-          type="button"
-          disabled={!loaded || !col}
-          onMouseDown={(e) => e.preventDefault()}
-          ref={templateButtonRef}
-          aria-haspopup="menu"
-          aria-controls={templateMenuOpen ? "formula-templates" : undefined}
-          onClick={() => templateMenuOpen ? closeTemplates() : setTemplateMenuOpen(true)}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-              e.preventDefault();
-              setTemplateMenuOpen(true);
-            }
-          }}
-          aria-expanded={templateMenuOpen}
-          aria-label="插入常用列公式模板"
-          data-tooltip="常用列公式模板（支持 38+ 函数与列名补全）"
-          data-tooltip-side="bottom"
-          className={`px-1.5 h-5 rounded-[3px] font-mono font-semibold text-[11px] tracking-tight select-none transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-            templateMenuOpen || isTypingFormula
-              ? "bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)]"
-              : "text-[var(--swiss-ink-muted)] hover:bg-[var(--swiss-hover)] hover:text-[var(--swiss-ink)]"
-          }`}
-        >
-          fx
-        </button>
-
-        {templateMenuOpen && (
-          <FormulaTemplatePopover
-            onSelect={applyTemplate}
-            onClose={closeTemplates}
-          />
-        )}
-      </div>
+      {/* 静态 fx 标识 */}
+      <span
+        className={`px-1.5 h-5 inline-flex items-center rounded-[3px] font-mono font-semibold text-[11px] tracking-tight select-none shrink-0 ${
+          isTypingFormula
+            ? "bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)]"
+            : "text-[var(--swiss-ink-muted)]"
+        }`}
+      >
+        fx
+      </span>
 
       {/* 输入框 + 智能补全浮层 */}
       <div className="relative flex-1 min-w-0 h-full flex items-center">
@@ -301,8 +228,7 @@ export const FormulaPreviewBar: React.FC = () => {
             setAssistDismissed(false);
             requestAnimationFrame(() => syncCaretFromInput());
           }}
-          onBlur={(e) => {
-            if (e.relatedTarget instanceof Element && e.relatedTarget.closest("#formula-templates")) return;
+          onBlur={() => {
             if (!editingTargetRef.current) return;
             const currentDraft = draft;
             setFocused(false);
@@ -319,7 +245,6 @@ export const FormulaPreviewBar: React.FC = () => {
             setCaretPos(e.target.selectionStart ?? e.target.value.length);
             setActiveSuggestionIdx(0);
             setAssistDismissed(false);
-            setTemplateMenuOpen(false);
           }}
           onClick={() => syncCaretFromInput()}
           onKeyUp={(e) => {
@@ -362,7 +287,6 @@ export const FormulaPreviewBar: React.FC = () => {
               const currentDraft = draft;
               setFocused(false);
               setAssistDismissed(false);
-              setTemplateMenuOpen(false);
               void commitDraft(currentDraft, true);
             } else if (e.key === "Escape") {
               e.preventDefault();
@@ -403,6 +327,28 @@ export const FormulaPreviewBar: React.FC = () => {
             {lastFormulaHint.expr}
           </span>
         )
+      )}
+
+      {/* 右侧：选区计数与求和标签 */}
+      {selectionStats && selectionStats.count > 0 && (
+        <div className="flex items-center gap-2.5 shrink-0 pl-2 border-l border-[var(--swiss-rule)] font-mono tabular-nums text-[11px] text-[var(--swiss-ink-secondary)]">
+          <span>
+            <span className="text-[10px] tracking-wider uppercase opacity-60 mr-1">COUNT</span>
+            <span className="font-medium text-[var(--swiss-ink)]">
+              {selectionStats.count.toLocaleString()}
+            </span>
+          </span>
+          {selectionStats.numericEligible && selectionStats.sum !== null && (
+            <span>
+              <span className="text-[10px] tracking-wider uppercase opacity-60 mr-1">SUM</span>
+              <span className="font-medium text-[var(--swiss-ink)]">
+                {selectionStats.sum.toLocaleString(undefined, {
+                  maximumFractionDigits: 4,
+                })}
+              </span>
+            </span>
+          )}
+        </div>
       )}
     </div>
   );

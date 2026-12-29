@@ -53,16 +53,21 @@ export const SidebarSchemaTree: React.FC = () => {
 
   const normalizedFilter = colFilter.trim().toLowerCase();
 
-  const renderColumnsForSheet = (sheet: SheetMeta, isActiveSheet: boolean) => {
-    const filtered = normalizedFilter
-      ? sheet.columns
-          .map((col, idx) => ({ col, idx }))
-          .filter(
-            ({ col }) =>
-              col.name.toLowerCase().includes(normalizedFilter) ||
-              col.dataType.toLowerCase().includes(normalizedFilter)
-          )
-      : sheet.columns.map((col, idx) => ({ col, idx }));
+  const renderColumnsForSheet = (
+    sheet: SheetMeta,
+    isActiveSheet: boolean,
+    sheetAliasMatched: boolean
+  ) => {
+    const filtered =
+      normalizedFilter && !sheetAliasMatched
+        ? sheet.columns
+            .map((col, idx) => ({ col, idx }))
+            .filter(
+              ({ col }) =>
+                col.name.toLowerCase().includes(normalizedFilter) ||
+                col.dataType.toLowerCase().includes(normalizedFilter)
+            )
+        : sheet.columns.map((col, idx) => ({ col, idx }));
 
     if (filtered.length === 0) {
       return (
@@ -126,7 +131,7 @@ export const SidebarSchemaTree: React.FC = () => {
         className="h-8 px-2.5 flex items-center justify-between gap-1 border-b shrink-0"
         style={{ borderColor: "var(--swiss-rule)" }}
       >
-        <span className="swiss-mono-label">FIELDS</span>
+        <span className="swiss-mono-label">SHEETS</span>
         <span
           className="px-1.5 py-[1px] rounded-[3px] font-mono text-[10px] tabular-nums shrink-0"
           style={{
@@ -154,7 +159,7 @@ export const SidebarSchemaTree: React.FC = () => {
               if (e.key === "Escape") setColFilter("");
             }}
             placeholder={
-              sqlDrawerOpen ? "筛选字段 · 悬停插入 SQL..." : "筛选字段名或类型..."
+              sqlDrawerOpen ? "筛选表名、字段 · 悬停插入 SQL..." : "筛选表名、字段或类型..."
             }
             className="swiss-field w-full h-7 pl-6.5 pr-6 rounded-[4px] text-[11.5px]"
           />
@@ -172,10 +177,23 @@ export const SidebarSchemaTree: React.FC = () => {
 
       {/* 统一展示全部表且默认折叠 */}
       <div className="flex-1 min-h-0 overflow-y-auto px-1.5 pb-2 space-y-1">
-        {sheets.map((s) => {
+        {sheets
+          .filter((s) => {
+            if (!normalizedFilter) return true;
+            if (s.alias.toLowerCase().includes(normalizedFilter)) return true;
+            return s.columns.some(
+              (col) =>
+                col.name.toLowerCase().includes(normalizedFilter) ||
+                col.dataType.toLowerCase().includes(normalizedFilter)
+            );
+          })
+          .map((s) => {
           const isAct = s.sheetId === activeSheetId;
           const isPinned = pinnedSheetIds.includes(s.sheetId);
-          const hasFilterMatch =
+          const aliasMatched =
+            normalizedFilter.length > 0 &&
+            s.alias.toLowerCase().includes(normalizedFilter);
+          const hasColMatch =
             normalizedFilter.length > 0 &&
             s.columns.some(
               (col) =>
@@ -185,7 +203,7 @@ export const SidebarSchemaTree: React.FC = () => {
           const expanded =
             expandedSheets[s.sheetId] !== undefined
               ? expandedSheets[s.sheetId]
-              : hasFilterMatch;
+              : hasColMatch;
 
           return (
             <div key={s.sheetId} className="space-y-0.5">
@@ -316,7 +334,9 @@ export const SidebarSchemaTree: React.FC = () => {
                 )}
               </div>
               {expanded && (
-                <div className="pl-1 space-y-0.5">{renderColumnsForSheet(s, isAct)}</div>
+                <div className="pl-1 space-y-0.5">
+                  {renderColumnsForSheet(s, isAct, aliasMatched && !hasColMatch)}
+                </div>
               )}
             </div>
           );

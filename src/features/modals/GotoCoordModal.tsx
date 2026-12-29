@@ -71,61 +71,67 @@ export const GotoCoordModal: React.FC = () => {
     <ModalShell
       open
       onClose={() => closeModalIfCurrent(modalInstance)}
-      eyebrow="GO TO"
+      eyebrow={`GO TO · ${activeSheet.alias}`}
       maxWidthClassName="max-w-sm"
     >
-      <div className="p-4 space-y-3.5 text-[12.5px]">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <h2 className="font-medium shrink-0">快速定位</h2>
-          <span
-            className="truncate text-xs text-[var(--swiss-ink-secondary)]"
-            data-tooltip={activeSheet.alias}
-          >
-            表 · {activeSheet.alias}
-          </span>
+      <div className="flex flex-col">
+        <div className="px-5 py-4 space-y-3 text-[12.5px]">
+          <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+            <span>01 · COORDINATES</span>
+            <span className="tracking-[0.12em] tabular-nums">
+              {totalCols}C × {totalRows.toLocaleString()}R
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1.5">
+              <div className="font-mono text-[11px] text-[var(--swiss-ink-secondary)]">
+                C · 列号
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={coordCol}
+                onChange={(e) => setCoordCol(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter") handleJump();
+                }}
+                placeholder={`1 ~ ${totalCols}`}
+                aria-label="列号 C"
+                className="swiss-field w-full h-8 rounded-[3px] px-2.5 font-mono text-[12.5px]"
+              />
+            </label>
+            <label className="space-y-1.5">
+              <div className="font-mono text-[11px] text-[var(--swiss-ink-secondary)]">
+                R · 行号
+              </div>
+              <input
+                autoFocus
+                type="text"
+                inputMode="numeric"
+                value={coordRow}
+                onChange={(e) => setCoordRow(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter") handleJump();
+                }}
+                placeholder={`1 ~ ${totalRows.toLocaleString()}`}
+                aria-label="行号 R"
+                className="swiss-field w-full h-8 rounded-[3px] px-2.5 font-mono text-[12.5px]"
+              />
+            </label>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <label className="space-y-1">
-            <div className="font-mono text-xs opacity-75">C · 列号</div>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={coordCol}
-              onChange={(e) => setCoordCol(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === "Enter") handleJump();
-              }}
-              placeholder={`1 ~ ${totalCols}`}
-              aria-label="列号 C"
-              className="swiss-field w-full h-8 rounded-[3px] px-2.5 font-mono text-[12.5px]"
-            />
-          </label>
-          <label className="space-y-1">
-            <div className="font-mono text-xs opacity-75">R · 行号</div>
-            <input
-              autoFocus
-              type="text"
-              inputMode="numeric"
-              value={coordRow}
-              onChange={(e) => setCoordRow(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === "Enter") handleJump();
-              }}
-              placeholder={`1 ~ ${totalRows.toLocaleString()}`}
-              aria-label="行号 R"
-              className="swiss-field w-full h-8 rounded-[3px] px-2.5 font-mono text-[12.5px]"
-            />
-          </label>
-        </div>
-
-        <div className="flex items-center justify-end gap-2 pt-1">
+        <div
+          className="px-5 py-3 border-t flex items-center justify-end gap-2"
+          style={{ borderColor: "var(--swiss-rule)" }}
+        >
           <button
             type="button"
             onClick={() => closeModalIfCurrent(modalInstance)}
-            className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-xs font-medium cursor-pointer"
+            className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer"
           >
             取消
           </button>
@@ -133,9 +139,9 @@ export const GotoCoordModal: React.FC = () => {
             type="button"
             onClick={handleJump}
             disabled={!coordCol.trim() && !coordRow.trim()}
-            className="swiss-btn-primary px-4 h-8 rounded-[3px] text-xs font-medium cursor-pointer disabled:opacity-40"
+            className="swiss-btn-primary px-4 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer disabled:opacity-40"
           >
-            定位
+            确认
           </button>
         </div>
       </div>

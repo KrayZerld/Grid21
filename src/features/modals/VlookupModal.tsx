@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
 import { api } from "../../api/tauri";
 import { ModalShell, SwissSelect } from "../../shell";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
@@ -10,6 +9,8 @@ import {
   type JoinRequest,
 } from "../../types/grid";
 import { ModalFieldPicker } from "./ModalFieldPicker";
+import { ModalOutputSection } from "./ModalOutputSection";
+import { ModalRuleList, ModalRuleRow } from "./ModalRuleList";
 
 interface KeyPairRow extends JoinKeyPair {
   uid: number;
@@ -34,7 +35,7 @@ export const VlookupModal: React.FC = () => {
   const [mode, setMode] = useState<JoinRequest["mode"]>("vlookup");
   const [outputMode, setOutputMode] =
     useState<JoinRequest["outputMode"]>("new_sheet");
-  const [castKeysAsText, setCastKeysAsText] = useState(false);
+  const castKeysAsText = useWorkspaceStore((s) => s.joinCastKeysAsText);
   const [outputName, setOutputName] = useState("");
   const [bringSearch, setBringSearch] = useState("");
   const nextKeyUidRef = React.useRef(2);
@@ -123,98 +124,126 @@ export const VlookupModal: React.FC = () => {
         if (!running) setActiveModal(null);
       }}
       eyebrow="JOIN · VLOOKUP"
-      maxWidthClassName="max-w-3xl"
+      maxWidthClassName="max-w-4xl"
     >
       <div className="flex flex-col max-h-[calc(100vh-5rem)]">
-        <div className="p-5 space-y-4 overflow-y-auto text-[13px]">
-          {/* 选择左右表 */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <div className="font-medium opacity-85">主表（左表）</div>
-              <SwissSelect
-                ariaLabel="主表（左表）"
-                value={leftId}
-                onChange={(id) => {
-                  setLeftId(id);
-                  const ls = sheets.find((s) => s.sheetId === id);
-                  setKeys([
-                    {
-                      uid: nextKeyUidRef.current++,
-                      leftColId: ls?.columns[0]?.colId ?? "",
-                      rightColId: rightSheet?.columns[0]?.colId ?? "",
-                    },
-                  ]);
-                }}
-                options={sheets.map((s) => ({ value: s.sheetId, label: s.alias }))}
-                disabled={running}
-                className="w-full"
-              />
-            </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 overflow-y-auto text-[12.5px]">
+          {/* 左栏：01 · TABLES / 02 · MODE / 03 · JOIN KEYS */}
+          <div className="lg:col-span-6 px-5 py-4 lg:pr-6 lg:border-r lg:border-[var(--swiss-rule)] divide-y divide-[var(--swiss-rule)]">
+            {/* 01 · TABLES */}
+            <section className="pb-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>01 · TABLES</span>
+                <span className="tracking-[0.12em]">LEFT → RIGHT</span>
+              </div>
 
-            <div className="space-y-1.5">
-              <div className="font-medium opacity-85">查找表（右表）</div>
-              <SwissSelect
-                ariaLabel="查找表（右表）"
-                value={rightId}
-                onChange={(id) => {
-                  setRightId(id);
-                  setSelectedBringIds(new Set());
-                  setBringSearch("");
-                  const rs = sheets.find((s) => s.sheetId === id);
-                  setKeys([
-                    {
-                      uid: nextKeyUidRef.current++,
-                      leftColId: leftSheet?.columns[0]?.colId ?? "",
-                      rightColId: rs?.columns[0]?.colId ?? "",
-                    },
-                  ]);
-                }}
-                options={sheets.map((s) => ({ value: s.sheetId, label: s.alias }))}
-                disabled={running}
-                className="w-full"
-              />
-            </div>
-          </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-[var(--swiss-ink-secondary)]">
+                    主表（左表）
+                  </div>
+                  <SwissSelect
+                    ariaLabel="主表（左表）"
+                    size="sm"
+                    value={leftId}
+                    onChange={(id) => {
+                      setLeftId(id);
+                      const ls = sheets.find((s) => s.sheetId === id);
+                      setKeys([
+                        {
+                          uid: nextKeyUidRef.current++,
+                          leftColId: ls?.columns[0]?.colId ?? "",
+                          rightColId: rightSheet?.columns[0]?.colId ?? "",
+                        },
+                      ]);
+                    }}
+                    options={sheets.map((s) => ({ value: s.sheetId, label: s.alias }))}
+                    disabled={running}
+                    className="w-full"
+                  />
+                </div>
 
-          {/* 关联模式 */}
-          <div className="space-y-1.5">
-            <div className="font-medium opacity-85">关联模式</div>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { id: "vlookup", label: "VLOOKUP" },
-                { id: "left", label: "LEFT JOIN" },
-                { id: "inner", label: "INNER JOIN" },
-                { id: "right", label: "RIGHT JOIN" },
-                { id: "full", label: "FULL OUTER JOIN" },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    const nextMode = m.id as JoinRequest["mode"];
-                    setMode(nextMode);
-                    if (nextMode !== "vlookup" && outputMode === "append_left") {
-                      setOutputMode("new_sheet");
-                    }
-                  }}
-                  className={`px-3 h-8 rounded-[3px] border cursor-pointer text-xs font-medium transition-colors ${
-                    mode === m.id
-                      ? "border-[var(--swiss-accent)] bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)]"
-                      : "border-[var(--swiss-rule)] bg-[var(--swiss-bg)] text-[var(--swiss-ink)] hover:bg-[var(--swiss-hover)]"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-[var(--swiss-ink-secondary)]">
+                    查找表（右表）
+                  </div>
+                  <SwissSelect
+                    ariaLabel="查找表（右表）"
+                    size="sm"
+                    value={rightId}
+                    onChange={(id) => {
+                      setRightId(id);
+                      setSelectedBringIds(new Set());
+                      setBringSearch("");
+                      const rs = sheets.find((s) => s.sheetId === id);
+                      setKeys([
+                        {
+                          uid: nextKeyUidRef.current++,
+                          leftColId: leftSheet?.columns[0]?.colId ?? "",
+                          rightColId: rs?.columns[0]?.colId ?? "",
+                        },
+                      ]);
+                    }}
+                    options={sheets.map((s) => ({ value: s.sheetId, label: s.alias }))}
+                    disabled={running}
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            </section>
 
-          {/* 关联键 */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-medium opacity-85">关联键</span>
-              <button
-                onClick={() =>
+            {/* 02 · MODE */}
+            <section className="py-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>02 · MODE</span>
+                <span className="tracking-[0.12em]">{mode.toUpperCase()}</span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: "vlookup", label: "VLOOKUP" },
+                  { id: "left", label: "LEFT JOIN" },
+                  { id: "inner", label: "INNER JOIN" },
+                  { id: "right", label: "RIGHT JOIN" },
+                  { id: "full", label: "FULL OUTER" },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      const nextMode = m.id as JoinRequest["mode"];
+                      setMode(nextMode);
+                      if (nextMode !== "vlookup" && outputMode === "append_left") {
+                        setOutputMode("new_sheet");
+                      }
+                    }}
+                    className={`px-2.5 h-7.5 rounded-[3px] border cursor-pointer font-mono text-[11px] font-medium transition-colors ${
+                      mode === m.id
+                        ? "border-[var(--swiss-accent)] bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)]"
+                        : "border-[var(--swiss-rule)] bg-[var(--swiss-surface)] text-[var(--swiss-ink)] hover:bg-[var(--swiss-hover)]"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* 03 · JOIN KEYS */}
+            <section className="pt-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>03 · JOIN KEYS</span>
+                <span className="tracking-[0.12em] tabular-nums">
+                  {castKeysAsText || hasTypeMismatch ? "TEXT COMPAT" : `${keys.length} PAIRS`}
+                </span>
+              </div>
+
+              <ModalRuleList
+                title="关联键"
+                rowCount={keys.length}
+                addTooltip="添加关联键"
+                addDisabled={running}
+                onAdd={() =>
                   setKeys((prev) => [
                     ...prev,
                     {
@@ -224,121 +253,110 @@ export const VlookupModal: React.FC = () => {
                     },
                   ])
                 }
-                data-tooltip="添加关联键"
-                data-tooltip-side="top"
-                className="swiss-btn-secondary w-7 h-7 rounded-[3px] inline-flex items-center justify-center cursor-pointer"
               >
-                <Plus className="w-4 h-4" />
-              </button>
-            </div>
-            {keys.map((k) => (
-              <div key={k.uid} className="flex items-center gap-2">
-                <SwissSelect
-                  ariaLabel="左表关联列"
-                  value={k.leftColId}
-                  onChange={(val) =>
-                    setKeys((prev) =>
-                      prev.map((item) =>
-                        item.uid === k.uid ? { ...item, leftColId: val } : item
-                      )
-                    )
-                  }
-                  options={(leftSheet?.columns ?? []).map((c) => ({
-                    value: c.colId,
-                    label: `${c.name} [${c.dataType}]`,
-                  }))}
-                  disabled={running}
-                  className="flex-1 min-w-0"
-                />
-                <span className="font-mono font-bold opacity-60">=</span>
-                <SwissSelect
-                  ariaLabel="右表关联列"
-                  value={k.rightColId}
-                  onChange={(val) =>
-                    setKeys((prev) =>
-                      prev.map((item) =>
-                        item.uid === k.uid ? { ...item, rightColId: val } : item
-                      )
-                    )
-                  }
-                  options={(rightSheet?.columns ?? []).map((c) => ({
-                    value: c.colId,
-                    label: `${c.name} [${c.dataType}]`,
-                  }))}
-                  disabled={running}
-                  className="flex-1 min-w-0"
-                />
-                {keys.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label="删除关联键"
-                    onClick={() => setKeys((prev) => prev.filter((item) => item.uid !== k.uid))}
-                    className="w-8 h-8 rounded-[3px] flex items-center justify-center hover:text-[var(--swiss-danger)] hover:bg-[var(--swiss-active)] cursor-pointer shrink-0"
+                {keys.map((k) => (
+                  <ModalRuleRow
+                    key={k.uid}
+                    onRemove={
+                      keys.length > 1
+                        ? () => setKeys((prev) => prev.filter((item) => item.uid !== k.uid))
+                        : undefined
+                    }
+                    removeDisabled={running}
+                    removeLabel="删除关联键"
                   >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            ))}
-            <label className="inline-flex items-center gap-2 pt-0.5 cursor-pointer text-xs opacity-85">
-              <input
-                type="checkbox"
-                checked={castKeysAsText || hasTypeMismatch}
-                onChange={(e) => setCastKeysAsText(e.target.checked)}
-              />
-              <span>
-                按文本兼容比较
-                {hasTypeMismatch && (
-                  <strong className="ml-1 text-amber-500">（键类型不同，已自动启用）</strong>
-                )}
-              </span>
-            </label>
+                    <SwissSelect
+                      ariaLabel="左表关联列"
+                      size="sm"
+                      value={k.leftColId}
+                      onChange={(val) =>
+                        setKeys((prev) =>
+                          prev.map((item) =>
+                            item.uid === k.uid ? { ...item, leftColId: val } : item
+                          )
+                        )
+                      }
+                      options={(leftSheet?.columns ?? []).map((c) => ({
+                        value: c.colId,
+                        label: `${c.name} [${c.dataType}]`,
+                      }))}
+                      disabled={running}
+                      className="flex-1 min-w-0"
+                    />
+                    <span className="font-mono font-bold text-xs opacity-60 shrink-0">=</span>
+                    <SwissSelect
+                      ariaLabel="右表关联列"
+                      size="sm"
+                      value={k.rightColId}
+                      onChange={(val) =>
+                        setKeys((prev) =>
+                          prev.map((item) =>
+                            item.uid === k.uid ? { ...item, rightColId: val } : item
+                          )
+                        )
+                      }
+                      options={(rightSheet?.columns ?? []).map((c) => ({
+                        value: c.colId,
+                        label: `${c.name} [${c.dataType}]`,
+                      }))}
+                      disabled={running}
+                      className="flex-1 min-w-0"
+                    />
+                  </ModalRuleRow>
+                ))}
+              </ModalRuleList>
+            </section>
           </div>
 
-          {/* 输出字段 */}
-          <ModalFieldPicker
-            label="输出字段"
-            items={rightFieldItems}
-            selectedIds={selectedBringIds}
-            search={bringSearch}
-            onSearchChange={setBringSearch}
-            onToggle={toggleBring}
-            onSelectAll={selectAllBring}
-            onClearAll={() => setSelectedBringIds(new Set())}
-            disabled={running}
-          />
+          {/* 右栏：04 · BRING FIELDS / 05 · OUTPUT */}
+          <div className="lg:col-span-6 px-5 py-4 lg:pl-6 border-t lg:border-t-0 border-[var(--swiss-rule)] flex flex-col justify-between gap-4">
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>04 · BRING FIELDS</span>
+                <span className="tracking-[0.12em] tabular-nums">
+                  {selectedBringIds.size} / {rightFieldItems.length}
+                </span>
+              </div>
 
-          {/* 输出方式 */}
-          <div className="grid grid-cols-2 gap-3 pt-1">
-            <div className="space-y-1.5">
-              <div className="font-medium opacity-85">输出方式</div>
-              <SwissSelect
-                ariaLabel="输出方式"
-                value={outputMode}
-                onChange={setOutputMode}
-                options={[
-                  { value: "new_sheet" as const, label: "生成新建表" },
+              <ModalFieldPicker
+                label="输出字段"
+                items={rightFieldItems}
+                selectedIds={selectedBringIds}
+                search={bringSearch}
+                onSearchChange={setBringSearch}
+                onToggle={toggleBring}
+                onSelectAll={selectAllBring}
+                onClearAll={() => setSelectedBringIds(new Set())}
+                disabled={running}
+              />
+            </section>
+
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--swiss-ink-muted)]">
+                <span>05 · OUTPUT</span>
+                <span className="tracking-[0.12em]">
+                  {outputMode === "new_sheet" ? "NEW SHEET" : "APPEND"}
+                </span>
+              </div>
+
+              <ModalOutputSection
+                mode={outputMode}
+                modeOptions={[
+                  { value: "new_sheet", label: "输出为新表" },
                   {
-                    value: "append_left" as const,
-                    label: "追加当前表（仅 VLOOKUP 严格去重模式）",
+                    value: "append_left",
+                    label: "追加当前表",
                     disabled: mode !== "vlookup",
                   },
                 ]}
+                onModeChange={setOutputMode}
+                showNewSheetName={outputMode === "new_sheet"}
+                outputName={outputName}
+                onOutputNameChange={setOutputName}
+                outputNamePlaceholder={`${leftSheet?.alias ?? "sheet"}_join`}
                 disabled={running}
-                className="w-full"
               />
-            </div>
-            {outputMode === "new_sheet" && (
-              <label className="space-y-1.5">
-                <div className="font-medium opacity-85">新表名称</div>
-                <input
-                  value={outputName}
-                  onChange={(e) => setOutputName(e.target.value)}
-                  placeholder={`${leftSheet?.alias ?? "sheet"}_join`}
-                  className="swiss-field w-full h-8 rounded-[3px] px-2.5 text-[12.5px]"
-                />
-              </label>
-            )}
+            </section>
           </div>
         </div>
 
@@ -347,6 +365,7 @@ export const VlookupModal: React.FC = () => {
           style={{ borderColor: "var(--swiss-rule)" }}
         >
           <button
+            type="button"
             disabled={running}
             onClick={() => setActiveModal(null)}
             className="swiss-btn-secondary px-3.5 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer"
@@ -354,11 +373,12 @@ export const VlookupModal: React.FC = () => {
             取消
           </button>
           <button
+            type="button"
             onClick={handleRun}
             disabled={running}
             className="swiss-btn-primary px-4 h-8 rounded-[3px] text-[12.5px] font-medium cursor-pointer disabled:opacity-50"
           >
-            {running ? "关联中..." : "确认"}
+            {running ? "处理中..." : "确认"}
           </button>
         </div>
       </div>

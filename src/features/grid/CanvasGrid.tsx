@@ -3,10 +3,7 @@ import { api } from "../../api/tauri";
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError, type SheetMeta } from "../../types/grid";
 import { findColAtX } from "./scrollMath";
-import { requestAutofill } from "./autofill";
 import { beginCellDraft, commitCellDraft, type CellDraft } from "./cellEditing";
-import { ColumnHeaderMenu } from "./ColumnHeaderMenu";
-import { ColumnProfilePopover } from "./ColumnProfilePopover";
 import { createCanvasTextMeasurer, measureAutoFitColumnWidth } from "./columnAutoFit";
 import { FloatingEditor } from "./FloatingEditor";
 import { ADD_COL_WIDTH, HEADER_HEIGHT, renderCanvasGrid } from "./gridRenderer";
@@ -25,7 +22,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
   const updateColumnWidthLocal = useWorkspaceStore((s) => s.updateColumnWidthLocal);
   const pushToast = useWorkspaceStore((s) => s.pushToast);
   const setHeavyOpPrompt = useWorkspaceStore((s) => s.setHeavyOpPrompt);
-  const resolvedTheme = useWorkspaceStore((s) => s.resolvedTheme);
+  const setActiveModal = useWorkspaceStore((s) => s.setActiveModal);
   const showNullBadge = useWorkspaceStore((s) => s.showNullBadge);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -75,19 +72,6 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     setEditing(draft);
   };
 
-  const [headerMenu, setHeaderMenu] = useState<{
-    colIndex: number;
-    x: number;
-    y: number;
-  } | null>(null);
-
-  const [profileTarget, setProfileTarget] = useState<{
-    colIndex: number;
-    x: number;
-    y: number;
-  } | null>(null);
-
-  const [fillDragTargetRow, setFillDragTargetRow] = useState<number | null>(null);
   const [draggingColIdx, setDraggingColIdx] = useState<number | null>(null);
   const [dropColIdx, setDropColIdx] = useState<number | null>(null);
 
@@ -125,13 +109,10 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     setScrollLeft((prev) => Math.min(prev, maxScrollLeft));
   }, [maxTopRow, maxScrollLeft, setTopRow, setScrollLeft]);
 
-  // 切表或列顺序变化时清理旧坐标对应的编辑框、菜单和拖拽
+  // 切表或列顺序变化时清理旧坐标对应的编辑框和拖拽
   useLayoutEffect(() => {
     dragCleanupRef.current?.();
     setEditing(null);
-    setHeaderMenu(null);
-    setProfileTarget(null);
-    setFillDragTargetRow(null);
     setDraggingColIdx(null);
     setDropColIdx(null);
   }, [frameKey]);
@@ -157,10 +138,8 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
       visibleRowCapacity,
       selection: displaySelection,
       getCellDisplay,
-      fillDragTargetRow,
       draggingColIdx,
       dropColIdx,
-      resolvedTheme,
       showNullBadge,
       hoverRow,
       hoverHeaderCol,
@@ -179,10 +158,8 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     visibleRowCapacity,
     displaySelection,
     getCellDisplay,
-    fillDragTargetRow,
     draggingColIdx,
     dropColIdx,
-    resolvedTheme,
     showNullBadge,
     hoverRow,
     hoverHeaderCol,
@@ -193,18 +170,6 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return null;
     return { x: clientX - rect.left, y: clientY - rect.top };
-  };
-
-  const isOnFillHandle = (x: number, y: number): boolean => {
-    const selC0 = Math.min(selection.anchorCol, selection.focusCol);
-    const selC1 = Math.max(selection.anchorCol, selection.focusCol);
-    if (selC0 !== selC1) return false;
-    const selR1 = Math.max(selection.anchorRow, selection.focusRow);
-    const hx = rowHeaderWidth + (colOffsets[selC1 + 1] ?? 0) - scrollLeft;
-    const hy = HEADER_HEIGHT + (selR1 - topRow + 1) * rowHeight;
-    return (
-      x >= rowHeaderWidth && y >= HEADER_HEIGHT && Math.abs(x - hx) <= 7 && Math.abs(y - hy) <= 7
-    );
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
@@ -247,11 +212,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     if (y >= HEADER_HEIGHT && sheet.visibleRows > 0) {
       const r = topRow + Math.floor((y - HEADER_HEIGHT) / rowHeight);
       setHoverRow(r >= 0 && r < sheet.visibleRows ? r : null);
-      if (isOnFillHandle(x, y)) {
-        setCursorStyle("crosshair");
-      } else {
-        setCursorStyle(x < rowHeaderWidth ? "default" : "cell");
-      }
+      setCursorStyle(x < rowHeaderWidth ? "default" : "cell");
     } else {
       setHoverRow(null);
       setCursorStyle("default");
@@ -266,8 +227,9 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     const { x, y } = pos;
     if (y < HEADER_HEIGHT && x >= rowHeaderWidth) {
       const colIdx = findColAtX(colOffsets, x - rowHeaderWidth + scrollLeft);
-      if (colIdx >= 0) {
-        setHeaderMenu({ colIndex: colIdx, x: e.clientX, y: e.clientY + 6 });
+      const col = colIdx >= 0 ? sheet.columns[colIdx] : undefined;
+      if (col) {
+        setActiveModal("columnActions", sheet.sheetId, col.colId);
       }
     }
   };
@@ -311,7 +273,10 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
       const colRightEdge = colOffsets[colIdx + 1];
       if (colRightEdge - contentX <= 30) {
         e.preventDefault();
-        setHeaderMenu({ colIndex: colIdx, x: e.clientX, y: e.clientY + 6 });
+        const col = sheet.columns[colIdx];
+        if (col) {
+          setActiveModal("columnActions", sheet.sheetId, col.colId);
+        }
         return;
       }
 
@@ -365,47 +330,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
       return;
     }
 
-    // 2. 填充柄拖拽（始终读取 topRowRef.current，彻底修复跨屏滚屏拖拽的陈旧闭包 Bug）
-    if (isOnFillHandle(x, y)) {
-      e.preventDefault();
-      const selR0 = Math.min(selection.anchorRow, selection.focusRow);
-      const selR1 = Math.max(selection.anchorRow, selection.focusRow);
-      const colIdx = selection.anchorCol;
-      const revision = useWorkspaceStore.getState().viewportRevision;
-      let lastTarget = selR1;
-
-      const onMove = (ev: MouseEvent) => {
-        const rect = canvasRef.current?.getBoundingClientRect();
-        if (!rect) return;
-        const relY = ev.clientY - rect.top;
-        let currentTop = topRowRef.current;
-        if (relY > size.height - 20) {
-          currentTop = Math.min(maxTopRow, currentTop + 8);
-          topRowRef.current = currentTop;
-          setTopRow(currentTop);
-        } else if (relY < HEADER_HEIGHT + 12 && currentTop > 0) {
-          currentTop = Math.max(0, currentTop - 8);
-          topRowRef.current = currentTop;
-          setTopRow(currentTop);
-        }
-        const row = Math.min(
-          Math.max(0, sheet.visibleRows - 1),
-          Math.max(selR1, currentTop + Math.floor((relY - HEADER_HEIGHT) / rowHeight))
-        );
-        lastTarget = row;
-        setFillDragTargetRow(row);
-      };
-      const onUp = (ev: MouseEvent) => {
-        setFillDragTargetRow(null);
-        if (lastTarget > selR1) {
-          void requestAutofill(sheet, colIdx, selR0, selR1, lastTarget, ev.ctrlKey, revision);
-        }
-      };
-      bindWindowDrag(onMove, onUp);
-      return;
-    }
-
-    // 3. 点击行号选中整行
+    // 2. 点击行号选中整行
     if (y >= HEADER_HEIGHT && x < rowHeaderWidth && sheet.visibleRows > 0) {
       const row = Math.min(
         sheet.visibleRows - 1,
@@ -464,13 +389,6 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
     if (!pos) return;
     const { x, y } = pos;
 
-    if (isOnFillHandle(x, y)) {
-      const selR0 = Math.min(selection.anchorRow, selection.focusRow);
-      const selR1 = Math.max(selection.anchorRow, selection.focusRow);
-      void requestAutofill(sheet, selection.anchorCol, selR0, selR1, null, e.ctrlKey, useWorkspaceStore.getState().viewportRevision);
-      return;
-    }
-
     if (y < HEADER_HEIGHT && x >= rowHeaderWidth) {
       const contentX = x - rowHeaderWidth + scrollLeft;
       for (let c = 0; c < sheet.columns.length; c++) {
@@ -496,8 +414,9 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
         }
       }
       const colIdx = findColAtX(colOffsets, contentX);
-      if (colIdx >= 0) {
-        setHeaderMenu({ colIndex: colIdx, x: e.clientX, y: e.clientY + 6 });
+      const col = colIdx >= 0 ? sheet.columns[colIdx] : undefined;
+      if (col) {
+        setActiveModal("columnActions", sheet.sheetId, col.colId);
       }
       return;
     }
@@ -526,7 +445,7 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    if (isSwitchingSheet || editing || headerMenu || profileTarget) return;
+    if (isSwitchingSheet || editing) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
@@ -742,34 +661,6 @@ export const CanvasGrid: React.FC<CanvasGridProps> = ({ sheet }) => {
         scrollLeft={scrollLeft}
         onScrollLeftChange={setScrollLeft}
       />
-
-      {!isSwitchingSheet && headerMenu && sheet.columns[headerMenu.colIndex] && (
-        <ColumnHeaderMenu
-          sheet={sheet}
-          column={sheet.columns[headerMenu.colIndex]}
-          colIndex={headerMenu.colIndex}
-          x={headerMenu.x}
-          y={headerMenu.y}
-          onOpenProfile={() =>
-            setProfileTarget({
-              colIndex: headerMenu.colIndex,
-              x: headerMenu.x,
-              y: headerMenu.y,
-            })
-          }
-          onClose={() => setHeaderMenu(null)}
-        />
-      )}
-
-      {!isSwitchingSheet && profileTarget && sheet.columns[profileTarget.colIndex] && (
-        <ColumnProfilePopover
-          sheet={sheet}
-          column={sheet.columns[profileTarget.colIndex]}
-          x={profileTarget.x}
-          y={profileTarget.y}
-          onClose={() => setProfileTarget(null)}
-        />
-      )}
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import {
+  Columns2,
   Columns3,
   CopyMinus,
   Crosshair,
@@ -7,11 +8,9 @@ import {
   FileOutput,
   FilterX,
   FolderOpen,
-  GitCompareArrows,
   GitMerge,
   Info,
   Layers,
-  Moon,
   PanelRight,
   Plus,
   Redo2,
@@ -20,7 +19,6 @@ import {
   Settings,
   Sigma,
   SlidersHorizontal,
-  Sun,
   Table2,
   Terminal,
   Trash2,
@@ -59,8 +57,6 @@ export function useCommandItems(): CommandPaletteItem[] {
   const setAboutOpen = useWorkspaceStore((s) => s.setAboutOpen);
   const setSettingsOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const checkAppUpdate = useWorkspaceStore((s) => s.checkAppUpdate);
-  const resolvedTheme = useWorkspaceStore((s) => s.resolvedTheme);
-  const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
   const rowHeight = useWorkspaceStore((s) => s.rowHeight);
   const setRowHeight = useWorkspaceStore((s) => s.setRowHeight);
   const showNullBadge = useWorkspaceStore((s) => s.showNullBadge);
@@ -133,30 +129,13 @@ export function useCommandItems(): CommandPaletteItem[] {
           icon: <Sigma className="w-3.5 h-3.5" />,
           run: () => setActiveModal("groupBy", activeSheet.sheetId),
         },
-        ...(sheets.length >= 2
-          ? [
-              {
-                id: "sheet-diff",
-                group: "操作",
-                label: "双表主键对账 / 差异对比",
-                sublabel: "新增 / 删除 / 变更字段核对",
-                icon: <GitCompareArrows className="w-3.5 h-3.5" />,
-                run: () => setActiveModal("sheetDiff"),
-              },
-            ]
-          : []),
-        ...(activeSheet.columns.length >= 2
-          ? [
-              {
-                id: "concat-columns",
-                group: "清洗",
-                label: `拼接多列 · 「${activeSheet.alias}」`,
-                sublabel: "合并 2~20 列为新文本列",
-                icon: <Layers className="w-3.5 h-3.5" />,
-                run: () => guardHeavyModalAction(activeSheet, "concatColumns"),
-              },
-            ]
-          : []),
+        {
+          id: "column-split-concat",
+          group: "操作",
+          label: `拆分列 / 合并多列 · 「${activeSheet.alias}」`,
+          icon: <Columns2 className="w-3.5 h-3.5" />,
+          run: () => guardHeavyModalAction(activeSheet, "columnSplitConcat"),
+        },
         {
           id: "export",
           group: "操作",
@@ -292,21 +271,9 @@ export function useCommandItems(): CommandPaletteItem[] {
         id: "toggle-settings",
         group: "视图",
         label: settingsOpen ? "返回工作区" : "打开设置",
-        sublabel: "主题、行高密度与空值徽章",
+        sublabel: "表格视图、默认选项与路径缓存",
         icon: <Settings className="w-3.5 h-3.5" />,
         run: () => toggleSettings(),
-      },
-      {
-        id: "toggle-theme",
-        group: "视图",
-        label: resolvedTheme === "dark" ? "切换至中性纸白浅色模式" : "切换至工业深炭深色模式",
-        icon:
-          resolvedTheme === "dark" ? (
-            <Sun className="w-3.5 h-3.5" />
-          ) : (
-            <Moon className="w-3.5 h-3.5" />
-          ),
-        run: () => setThemeMode(resolvedTheme === "dark" ? "light" : "dark"),
       },
       {
         id: "toggle-density",
@@ -384,7 +351,6 @@ export function useCommandItems(): CommandPaletteItem[] {
     checkAppUpdate,
     pushToast,
     requestScrollTo,
-    resolvedTheme,
     rowHeight,
     setAboutOpen,
     setActiveModal,
@@ -393,7 +359,6 @@ export function useCommandItems(): CommandPaletteItem[] {
     setSettingsOpen,
     setShowNullBadge,
     setSqlDrawerOpen,
-    setThemeMode,
     settingsOpen,
     sheets,
     showNullBadge,

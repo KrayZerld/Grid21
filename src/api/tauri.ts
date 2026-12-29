@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ThemeMode } from "../shell";
 import type {
   ApplyColumnFormulaRequest,
   AutofillRequest,
@@ -8,7 +7,6 @@ import type {
   CellEditInput,
   CellEditResult,
   ClearRangeResult,
-  ColumnProfileResponse,
   ColumnTransformRequest,
   ColumnTransformResult,
   ColumnType,
@@ -29,8 +27,6 @@ import type {
   ReloadPreviewResponse,
   ReplaceResult,
   SelectionStats,
-  SheetDiffRequest,
-  SheetDiffResult,
   SheetMeta,
   SortSpec,
   SplitColumnRequest,
@@ -49,10 +45,28 @@ export interface WindowGeometry {
 }
 
 export interface AppConfig {
-  theme: ThemeMode;
   windowGeometry: WindowGeometry | null;
   rowHeight: 30 | 36;
   showNullBadge: boolean;
+  joinCastKeysAsText: boolean;
+  mergeIncludeSourceColumn: boolean;
+  dedupKeepStrategy: "first" | "last";
+  dedupExportDuplicates: boolean;
+  exportFormat: ExportConfig["format"];
+  exportCsvDelimiter: string;
+  exportCsvEncoding: ExportConfig["encoding"];
+  exportCsvQuoteAll: boolean;
+  exportCsvNullRepr: string;
+  exportXlsxSplitMode: ExportConfig["xlsxSplitMode"];
+  exportXlsxChunkRows: number;
+  exportParquetCompression: ExportConfig["parquetCompression"];
+}
+
+export type AppPreferencesPatch = Partial<Omit<AppConfig, "windowGeometry">>;
+
+export interface AppPathsInfo {
+  configPath: string;
+  cacheDir: string;
 }
 
 export interface AppUpdateInfo {
@@ -65,15 +79,13 @@ export interface AppUpdateInfo {
 
 export const api = {
   getAppConfig: () => invoke<AppConfig>("get_app_config"),
-  setTheme: (theme: ThemeMode) => invoke<AppConfig>("set_theme", { theme }),
-  updateAppPreferences: (prefs: { rowHeight?: 30 | 36; showNullBadge?: boolean }) =>
-    invoke<AppConfig>("update_app_preferences", prefs),
+  updateAppPreferences: (patch: AppPreferencesPatch) =>
+    invoke<AppConfig>("update_app_preferences", { patch }),
+  getAppPaths: () => invoke<AppPathsInfo>("get_app_paths"),
+  cleanupOrphanCache: () => invoke<number>("cleanup_orphan_cache"),
   checkAppUpdate: () => invoke<AppUpdateInfo>("check_app_update"),
   openReleaseUrl: (url: string) => invoke<void>("open_release_url", { url }),
   takePendingOpenFiles: () => invoke<string[]>("take_pending_open_files"),
-  getColumnProfile: (sheetId: string, colId: string) =>
-    invoke<ColumnProfileResponse>("get_column_profile", { sheetId, colId }),
-  cancelColumnProfile: () => invoke<void>("cancel_column_profile"),
 
   listSheets: () => invoke<SheetMeta[]>("list_sheets"),
   hasUnsavedChanges: () => invoke<boolean>("has_unsaved_changes"),
@@ -260,8 +272,6 @@ export const api = {
     invoke<ColumnTransformResult>("concat_columns", { request }),
   runGroupBy: (request: GroupByRequest) =>
     invoke<GroupByResult>("run_group_by", { request }),
-  runSheetDiff: (request: SheetDiffRequest) =>
-    invoke<SheetDiffResult>("run_sheet_diff", { request }),
   cancelOperation: (operationId: string) =>
     invoke<boolean>("cancel_operation", { operationId }),
   runExport: (config: ExportConfig) => invoke<ExportResult>("run_export", { config }),

@@ -17,7 +17,6 @@ export const SqlConsoleDrawer: React.FC = () => {
   const sqlInsertRequest = useWorkspaceStore((s) => s.sqlInsertRequest);
   const upsertSheet = useWorkspaceStore((s) => s.upsertSheet);
   const pushToast = useWorkspaceStore((s) => s.pushToast);
-  const resolvedTheme = useWorkspaceStore((s) => s.resolvedTheme);
 
   const editorRef = useRef<MonacoSqlEditorHandle | null>(null);
   const wasOpen = useRef(false);
@@ -95,8 +94,6 @@ export const SqlConsoleDrawer: React.FC = () => {
       resizeCleanupRef.current?.();
     };
   }, []);
-
-  const isDark = resolvedTheme === "dark";
 
   const handleRun = async () => {
     if (runningRef.current) return;
@@ -370,7 +367,6 @@ export const SqlConsoleDrawer: React.FC = () => {
             <LazyMonacoSqlEditor
               ref={editorRef}
               initialValue={sqlText}
-              isDark={isDark}
               visible={sqlDrawerOpen && !settingsOpen}
               onChange={setSqlText}
               onRunRequested={() => void handleRun()}

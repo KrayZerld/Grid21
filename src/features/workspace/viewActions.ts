@@ -56,10 +56,11 @@ export function removeFilterSpecAt(
 export function replaceColumnFilterSpecs(
   current: readonly FilterSpec[],
   colId: string,
-  nextFilter: FilterSpec | null
+  nextFilter: FilterSpec | FilterSpec[] | null
 ): FilterSpec[] {
   const others = current.filter((f) => f.colId !== colId);
-  return nextFilter ? [...others, nextFilter] : others;
+  if (!nextFilter) return others;
+  return Array.isArray(nextFilter) ? [...others, ...nextFilter] : [...others, nextFilter];
 }
 
 export function formatFilterChipSummary(filter: FilterSpec): string {
@@ -222,7 +223,7 @@ export function removeColumnSort(
 export function replaceColumnFilter(
   sheetId: string,
   colId: string,
-  nextFilter: FilterSpec | null
+  nextFilter: FilterSpec | FilterSpec[] | null
 ): Promise<boolean> {
   return submitSheetViewUpdate(sheetId, (sheet) => ({
     sortSpecs: sheet.sortSpecs,

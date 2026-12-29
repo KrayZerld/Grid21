@@ -1,11 +1,9 @@
 import React from "react";
 import {
+  Columns2,
   CopyMinus,
   Download,
-  FileOutput,
-  FilterX,
   FolderOpen,
-  GitCompareArrows,
   GitMerge,
   Layers,
   PanelRight,
@@ -22,7 +20,6 @@ import {
 import { api } from "../../api/tauri";
 import {
   BrandLockup,
-  ThemeToggleButton,
   WindowControls,
   useNativeTrafficLights,
   useWindowDrag,
@@ -30,9 +27,7 @@ import {
 import { useWorkspaceStore } from "../../store/useWorkspaceStore";
 import { formatError } from "../../types/grid";
 import {
-  clearActiveViewAction,
   createBlankSheetAction,
-  extractActiveViewAction,
   guardHeavyModalAction,
   openLocalFilesDialog,
   requestDeleteSelectedRows,
@@ -52,9 +47,6 @@ export const TopToolbar: React.FC = () => {
   const subpageOpen = settingsOpen || aboutOpen;
   const sqlDrawerOpen = useWorkspaceStore((s) => s.sqlDrawerOpen);
   const setSqlDrawerOpen = useWorkspaceStore((s) => s.setSqlDrawerOpen);
-  const themeMode = useWorkspaceStore((s) => s.themeMode);
-  const resolvedTheme = useWorkspaceStore((s) => s.resolvedTheme);
-  const setThemeMode = useWorkspaceStore((s) => s.setThemeMode);
   const pushToast = useWorkspaceStore((s) => s.pushToast);
   const hasNativeTrafficLights = useNativeTrafficLights();
   const handleTitlebarMouseDown = useWindowDrag();
@@ -97,9 +89,6 @@ export const TopToolbar: React.FC = () => {
 
   const softAccentCellBtn =
     "h-full px-2.5 inline-flex items-center gap-1.5 text-[12px] font-medium bg-[var(--swiss-accent-soft)] text-[var(--grid-accent-ink)] hover:bg-[color-mix(in_srgb,var(--swiss-accent)_16%,transparent)] transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0";
-
-  const softDangerCellBtn =
-    "h-full px-2.5 inline-flex items-center gap-1.5 text-[12px] font-medium bg-[var(--swiss-danger-soft)] text-[var(--swiss-danger-ink)] hover:bg-[color-mix(in_srgb,var(--swiss-danger)_20%,transparent)] transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0";
 
   const rightToggleBase =
     "swiss-toggle-btn rounded-none h-full w-9 border-l border-[var(--swiss-rule)] flex items-center justify-center cursor-pointer shrink-0";
@@ -215,14 +204,14 @@ export const TopToolbar: React.FC = () => {
 
                   <button
                     type="button"
-                    disabled={!ready || sheets.length < 2}
-                    onClick={() => setActiveModal("sheetDiff")}
-                    data-tooltip="双表主键对账 / 差异对比 (Sheet Diff)"
+                    disabled={!ready}
+                    onClick={() => guardHeavyModalAction(activeSheet, "columnSplitConcat")}
+                    data-tooltip="拆分列 / 合并多列"
                     data-tooltip-side="bottom"
                     className={actionCellBtn}
                   >
-                    <GitCompareArrows className="w-3.5 h-3.5 stroke-[1.75]" />
-                    <span>对账</span>
+                    <Columns2 className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <span>拆合</span>
                   </button>
 
                   <button
@@ -306,35 +295,6 @@ export const TopToolbar: React.FC = () => {
                     <Redo2 className="w-3.5 h-3.5 stroke-[1.75]" />
                   </button>
                 </div>
-
-                {/* 筛选态动态组：提取 / 清除 */}
-                {activeSheet.hasActiveView && (
-                  <div className={groupDivider}>
-                    <button
-                      type="button"
-                      disabled={!ready}
-                      onClick={() => void extractActiveViewAction(activeSheet.sheetId)}
-                      data-tooltip="提取筛选结果为新表"
-                      data-tooltip-side="bottom"
-                      className={softAccentCellBtn}
-                    >
-                      <FileOutput className="w-3.5 h-3.5 stroke-[1.75]" />
-                      <span>提取</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!ready}
-                      onClick={() => void clearActiveViewAction(activeSheet.sheetId)}
-                      data-tooltip="清除当前排序与筛选"
-                      data-tooltip-side="bottom"
-                      className={softDangerCellBtn}
-                    >
-                      <FilterX className="w-3.5 h-3.5 stroke-[1.75]" />
-                      <span>清除</span>
-                    </button>
-                  </div>
-                )}
               </>
             )}
           </div>
@@ -344,7 +304,7 @@ export const TopToolbar: React.FC = () => {
       {/* 中间拖拽留白区 */}
       <div className="flex-1 h-full min-w-[24px]" />
 
-      {/* 右区：大纲栏（非独立子页） -> 三态主题 -> 设置 -> 满高贴边窗口三键 */}
+      {/* 右区：大纲栏（非独立子页） -> 设置 -> 满高贴边窗口三键 */}
       <div className="flex items-center h-full shrink-0">
         {!subpageOpen && sheets.length > 0 && (
           <button
@@ -360,12 +320,6 @@ export const TopToolbar: React.FC = () => {
             <PanelRight className="w-3.5 h-3.5 stroke-[1.75]" />
           </button>
         )}
-
-        <ThemeToggleButton
-          mode={themeMode}
-          resolved={resolvedTheme}
-          onChange={setThemeMode}
-        />
 
         <button
           type="button"

@@ -160,8 +160,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_config,
-            commands::set_theme,
             commands::update_app_preferences,
+            commands::get_app_paths,
+            commands::cleanup_orphan_cache,
             commands::check_app_update,
             commands::open_release_url,
             commands::list_sheets,
@@ -206,7 +207,6 @@ pub fn run() {
             commands::concat_columns,
             commands::cancel_operation,
             commands::run_group_by,
-            commands::run_sheet_diff,
             commands::run_export,
             commands::execute_sql_query,
             commands::cancel_sql_query,
